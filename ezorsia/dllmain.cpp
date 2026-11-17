@@ -127,6 +127,11 @@ static int g_assassinPreBypass = 0;
 // 130% block at 0x790362), multiply the damage by assassinBonus/100 so the
 // fourth hit matches the other three. 130 reproduces the native 1.30.
 static int g_assassinBonus = 0;
+// [optional] skillBufProbe (R58 A13): 1 = hook 0x96004b (the only site that
+// reads BOTH a skill id and a buff value) and log {id, value, caller}. Pure
+// observer, no writes; used to decide whether the Dark Sight admission gate is
+// the data-driven buff query or something earlier. 0 = off.
+static int g_skillBufProbe = 0;
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
@@ -267,6 +272,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinPreProbe = reader.GetInteger("optional", "assassinPreProbe", 0);
 			g_assassinPreBypass = reader.GetInteger("optional", "assassinPreBypass", 0);
 			g_assassinBonus = reader.GetInteger("optional", "assassinBonus", 0);
+			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
@@ -309,7 +315,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSaveGlobal(true);
 		HookHpMpAlertRecv(true);
 		if (g_damageInject != 0) {
-			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus)) {
+			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe)) {
 				std::cout << "[combat] damage cave install FAILED" << std::endl;
 			}
 		} else {

@@ -379,38 +379,78 @@ volatile int g_assassinChargeRet = -1;
 // would mean x130, not x1.30. A7 therefore replaces the whole
 // mov/fild/fmul/fstp (0x790306..0x790311, 12B) with a direct double multiply
 // by g_assassinCharge/100, then resumes at 0x790312.
-double g_assassinChargeFactor = 0.0;      // 0 = off
+// R58: the applied percentage now lives in g_assassinChargePct, computed
+// per attack so that assassinCharge=-1 can follow WZ `time`.
 volatile int g_assassinChargeFinalNative = -1;
 
-extern "C" int CombatAssassinChargeFinalLog(int native) {
+extern "C" int CombatAssassinChargeFinalLog(int native, int wzTime) {
     if (g_probeEnabled != 0) {
         static volatile long s_loggedFinal = 0;
         if (InterlockedIncrement(&s_loggedFinal) <= 8) {
             char line[176];
-            wsprintfA(line, "[combat] A7/final-charge native=%d forced=%d\r\n",
-                      native, g_assassinCharge);
+            wsprintfA(line, "[combat] A7/final-charge native=%d wzTime=%d forced=%d\r\n",
+                      native, wzTime, g_assassinCharge);
             OutputDebugStringA(line);
         }
     }
     return 0;
 }
 
+// R58: percentage the A7 cave should apply (100 = x1.00).
+//   assassinCharge > 0  -> that value verbatim (130 => x1.30, 500 => x5.00)
+//   assassinCharge == -1-> AUTO: WZ `time` is in edi at the hook (0x7902d3
+//                          mov edi,eax ... 0x790306), and the native formula
+//                          just below is min(sec,time)/3+1, so full charge is
+//                          time/3+1. Multiplying by (time/3+1) reproduces the
+//                          "waited the whole bar" result without waiting.
+//                          With this build's time=12 that is 5 => x5.00.
+extern "C" int CombatChargePct(int wzTime) {
+    if (g_assassinCharge < 0) {
+        if (wzTime < 0) {
+            wzTime = 0;
+        }
+        return (wzTime / 3 + 1) * 100;
+    }
+    return g_assassinCharge;
+}
+
+int g_assassinChargePct = 100;
+
 extern "C" __declspec(naked) void CombatAssassinChargeFinalCave(void) {
     __asm {
         mov  g_assassinChargeFinalNative, eax   ; native = min(sec,WZtime)/3+1
         pushad
+        push edi                                ; edi = WZ time, set at 0x7902d3
         push eax
-        call CombatAssassinChargeFinalLog
+        call CombatAssassinChargeFinalLog       ; (native, wzTime)
+        add  esp, 8
+        push edi
+        call CombatChargePct                    ; (wzTime) -> pct
         add  esp, 4
+        mov  g_assassinChargePct, eax
         popad
         ; On entry the x87 stack is empty (the fldz path jumps past here).
-        ; Replace 0x79030C fmul + 0x79030F fstp: damage *= factor.
-        fld  qword ptr [g_assassinChargeFactor]
+        ; damage *= pct/100. 0xAF14F0 holds the 0.01 double.
+        fild dword ptr [g_assassinChargePct]
+        fmul qword ptr ds:[0x00AF14F0]
         fmul qword ptr [ebp - 0x20]
         fstp qword ptr [ebp - 0x20]
-        ; Make CRITFRAME base8 print the forced percentage (readability only).
-        mov  eax, g_assassinCharge
+        ; R59: never write the raw percentage (500) into [ebp-8]: A12 reads
+        ; `b8 < 100` to tell "this row missed 14100005", so 500 broke it and the
+        ; finisher silently lost its 1.30.
+        ; R61: but 0x790306 originally WAS `mov [ebp-8],eax` where eax is the
+        ; charge factor min(sec,time)/3+1 (1..5). We replace that instruction,
+        ; so we must re-emit it -- otherwise [ebp-8] freezes at 0 and CRITFRAME
+        ; prints base8=0 for the finisher (seen on the 2026-11-17 log). The
+        ; factor is pct/100, which is 5 for time=12 and still < 100, so A12 is
+        ; unaffected and the slot keeps its native meaning.
+        pushad
+        mov  eax, g_assassinChargePct
+        cdq
+        mov  ecx, 100
+        idiv ecx
         mov  dword ptr [ebp - 8], eax
+        popad
         mov  edx, 0x00790312
         jmp  edx
     }
@@ -552,34 +592,41 @@ extern "C" __declspec(naked) void CombatChargeProbeP3Cave(void) {
 }
 
 // ===========================================================================
-// R56 A11 - the 130% block that sits AFTER the finisher's charge stage.
+// R56 A11 / R57 A12 - the 130% block, and where it really lives.
 //
-// The R55 three-point sampler closed the question with data: on every row the
-// damage is unchanged from P1 to P3, and then the final number is exactly
-// dmg * 1.30 while CRITFRAME prints base8=130. Disassembly of the fall-through
-// block 0x790312..0x790375:
+// R56 read the fall-through block 0x790312..0x790375 as "the 130% block" and
+// hooked 0x790376 to back-fill the finisher. The R56 bonus130/bonus500 builds
+// disproved that placement with data:
 //
-//   0x790312  mov  edi,[ebp+0x10]
-//   0x790315  if (len([edi+0xa54]) <= 0) skip to 0x790376   ; collection guard
-//   0x790340  lv   = 0x7616F6(skill, key, &tmp)
-//   0x79034C  node = 0x760F23(lv)
-//   0x790362  [ebp-8] = GetInt(node+0xd0)                   ; 130
-//   0x79036A  dmg *= [ebp-8] * 0.01                         ; => x1.30
+//   CPROBE p=4 b8=1 ...   <- [ebp-8] is STILL 1 at 0x790376, on all four rows
+//   DAMAGECAVE in=148362  <- yet the total already carries one x1.30 there
+//   CRITFRAME base8=130   <- and [ebp-8] reads 130 a few instructions later
 //
-// So the 30% the four hits disagree on is WZ driven and lives here, not in the
-// charge timer. The finisher (j=0/1) never reaches 0x790362 -- its
-// [ebp+0x10]+0xa54 collection is empty -- so its base8 keeps the charge value
-// (1..5) and the row ends up 30% short of the other three. That, not "lost
-// charge", is why the fourth hit looked low in R53/R54.
+// So the 130 is written AFTER 0x790376, and A11 multiplying there gave rows
+// 1..3 exactly 1.30 * 1.30 = 1.69 while the finisher got the intended 1.30 --
+// a symmetric-looking log hiding a double-applied passive. Reading [ebp-8] at
+// 0x790376 can never separate the rows.
 //
-// 0x790376 is a clean 6-byte site (`FF B7 DC 01 00 00` = push [edi+0x1dc]) and
-// sits between the two WZ multiplier blocks, so it observes the final base8 of
-// both paths. A11 logs there and, when `assassinBonus` > 0, multiplies the
-// short rows by assassinBonus/100. Default 0 = pure observer.
+// R57 (owner): the 130 is skill 14100005, "released from Dark Sight: +30%
+// damage" (WZ damage=130). The passive is meant to cover the WHOLE Assassinate
+// cast, so the finisher losing it is the game's own bug -- fill it, but once.
+// The fill therefore moved to S1 (0x790586), which runs AFTER the passive has
+// been applied: there [ebp-8] is 130 on rows 1..3 and 1 on the finisher, so
+// `[ebp-8] < 100` cleanly identifies the row that is 1.30 short.
+//
+// A11 stays armed as a pure observer -- it is the timing witness that proves
+// the passive lands after 0x790376.
 // ===========================================================================
 int g_assassinBonus = 0;                 // [optional] assassinBonus, 0 = off
 volatile long g_bonusProbeHits = 0;
 unsigned int g_bonusRet = 0x0079037C;    // past the 6-byte push, at `add edi,0x1d4`
+
+// R57 A12: last value the 14100005 passive actually wrote, plus its timestamp.
+// Filling with the OBSERVED value (instead of the configured one) keeps the
+// fix correct if the passive is levelled or re-tuned in WZ.
+volatile int g_assassinPassiveVal = 0;
+volatile unsigned int g_assassinPassiveTick = 0;
+volatile long g_assassinFixHits = 0;
 
 extern "C" void CombatBonusFill(const void* frameEbp) {
     if (frameEbp == 0 || (g_chargeProbe == 0 && g_assassinBonus <= 0)) {
@@ -592,26 +639,83 @@ extern "C" void CombatBonusFill(const void* frameEbp) {
     const int b8 = *reinterpret_cast<const int*>(f - 8);
     double* dmg = reinterpret_cast<double*>(const_cast<char*>(f) - 0x20);
     const int before = static_cast<int>(*dmg);
-    int extra = 0;
-    if (g_assassinBonus > 0 && b8 < 100) {
-        // 0x790362 was skipped (finisher): restore parity with rows 1..3.
-        *dmg *= static_cast<double>(g_assassinBonus) / 100.0;
-        extra = g_assassinBonus;
-    }
+    // R57: observer only. The multiply lives in CombatAssassinFinisherFix (S1)
+    // because the passive has not been applied yet at this point.
     const long n = InterlockedIncrement(&g_bonusProbeHits);
     if (n > 300) {
         return;
     }
     char line[200];
     wsprintfA(line,
-              "[combat] CPROBE p=4 b8=%d in=%d out=%d cd=%d row=%d j=%d/%d extra=%d n=%d\r\n",
+              "[combat] CPROBE p=4 b8=%d in=%d out=%d cd=%d row=%d j=%d/%d n=%d (obs)\r\n",
               b8, before, static_cast<int>(*dmg),
               *reinterpret_cast<const int*>(f - 0x34),
               *reinterpret_cast<const int*>(f - 0x40),
               *reinterpret_cast<const int*>(f + 0x24),
               *reinterpret_cast<const int*>(f + 0x20),
-              extra, static_cast<int>(n));
+              static_cast<int>(n));
     OutputDebugStringA(line);
+}
+
+// ---------------------------------------------------------------------------
+// R57 A12 - give the finisher the 14100005 (+30%, WZ damage=130) it is denied.
+//
+// Runs from S1 (0x790586), i.e. inside the same PDamage frame but AFTER the
+// passive block has written [ebp-8]. Predicate:
+//   - skill == 4221001
+//   - n == 1                    (the finisher is its own single-row call)
+//   - [ebp-8] < 100             (this row did NOT receive the passive)
+//   - the passive was seen on this cast (rows 1..3 < 2.5 s ago)
+// The last clause is what keeps the fix honest: a character without 14100005
+// never shows [ebp-8] >= 100, so nothing is invented for them.
+// ---------------------------------------------------------------------------
+extern "C" void CombatAssassinFinisherFix(double* dmg, const void* frameEbp) {
+    if (g_assassinBonus == 0 || dmg == 0 || frameEbp == 0) {
+        return;
+    }
+    const char* f = static_cast<const char*>(frameEbp);
+    if (FrameInt(f, -0x28) != 0x00406849) {
+        return;   // 4221001 only
+    }
+    const int b8 = FrameInt(f, -8);
+    const unsigned now = static_cast<unsigned>(GetTickCount());
+    if (b8 >= 100) {
+        g_assassinPassiveVal = b8;      // rows 1..3: remember the passive value
+        g_assassinPassiveTick = now;
+        return;
+    }
+    if (FrameInt(f, 0x20) != 1) {
+        return;   // not the finisher
+    }
+    if (g_assassinPassiveTick == 0 || now - g_assassinPassiveTick > 2500u) {
+        return;   // passive never fired on this cast => the character lacks it
+    }
+    // R59: -1 = pure auto. The multiplier is whatever rows 1..3 actually got
+    // from WZ (`14100005`'s level/<n>/damage, 130 in this build) -- no literal
+    // fallback and no second WZ lookup, because the first three rows are the
+    // ground truth for this exact cast. Without an observed value there is
+    // nothing to copy, so -1 stays silent instead of inventing a number.
+    int pct = g_assassinPassiveVal;
+    if (pct < 100) {
+        if (g_assassinBonus < 0) {
+            return;
+        }
+        pct = g_assassinBonus;          // N > 0: explicit fallback
+    }
+    const int before = static_cast<int>(*dmg);
+    *dmg *= static_cast<double>(pct) / 100.0;
+    if (g_probeEnabled != 0) {
+        const long k = InterlockedIncrement(&g_assassinFixHits);
+        if (k <= 40) {
+            char line[200];
+            wsprintfA(line,
+                      "[combat] ASSASSINFIX b8=%d in=%d out=%d extra=%d seenAgo=%u n=%d k=%d\r\n",
+                      b8, before, static_cast<int>(*dmg), pct,
+                      now - g_assassinPassiveTick, FrameInt(f, 0x20),
+                      static_cast<int>(k));
+            OutputDebugStringA(line);
+        }
+    }
 }
 
 extern "C" __declspec(naked) void CombatBonusFillCave(void) {
@@ -627,6 +731,100 @@ extern "C" __declspec(naked) void CombatBonusFillCave(void) {
 }
 
 // ===========================================================================
+// R58 A13 - observer for the "Assassinate needs Dark Sight" admission gate.
+//
+// The static sweep is exhausted (delivery note `交付-基址窗-取消暗杀隐身前置-静态
+// 勘察卷-20261117`, §0/§8.2): all 19 references to 4221001 and both references
+// to 4001003 are damage / effect / post-attack, ZERO admission checks. The R55
+// Q1/Q2 anchors (0x950747 / 0x97DD39) are virtual-dispatch entries with no
+// static caller, so they can never answer where the cast is refused.
+//
+// The only point in BeiDou.exe that reads BOTH a skill id and a buff value is
+//   0x96004b  int __stdcall BuffQuery(int skillId)     ; ret 4, single exit
+//     mov eax,0xadf4a8 ; call 0xa60b98   (SEH prolog)
+//     ...
+//     push [ebp+8] ; call 0x7616f6       ; buff value for that id
+//     0x960086  or [ebp-4],-1            ; <-- hook lands HERE (8 bytes)
+//     0x96008a  cmp [ebp-0x14],0
+//     0x96008e  mov edi,eax              ; return value kept in eax
+//     0x9600a2  mov fs:[0],ecx ; leave ; ret 4
+//
+// 0x960086..0x96008D is exactly two whole instructions (4+4), so the cave
+// re-emits them and resumes at 0x96008E with the flags the cmp would set.
+// Zero writes: this only prints [ebp+8], eax and the caller's return address,
+// which together answer the one question the static side cannot:
+//   "when Assassinate is refused, is this function even asked about 4221001,
+//    and what does it answer?"
+// If no SKILLBUF line with id=00406849 appears between the key press and the
+// refusal, the gate is EARLIER than the data-driven buff query.
+// ===========================================================================
+int g_skillBufProbe = 0;                 // [optional] skillBufProbe, 0 = off
+volatile long g_skillBufHits = 0;        // whitelisted ids (4221001/4001003/VANISH)
+volatile long g_skillBufOther = 0;       // everything else, small budget
+volatile long g_skillBufTotal = 0;       // every call, for "is the hook alive"
+unsigned int g_skillBufRet = 0x0096008E; // 0x96008E (mov edi,eax)
+
+extern "C" void CombatSkillBuffProbeLog(const void* frameEbp, int value,
+                                        const unsigned int* stackTop) {
+    if (g_skillBufProbe == 0 || frameEbp == 0) {
+        return;
+    }
+    const char* f = static_cast<const char*>(frameEbp);
+    const int id = *reinterpret_cast<const int*>(f + 8);   // __stdcall arg 1
+    const unsigned caller = (stackTop != 0) ? *stackTop : 0u;
+    const long total = InterlockedIncrement(&g_skillBufTotal);
+    const bool hot = (id == 0x00406849)     // 4221001 Assassinate
+                  || (id == 0x003D0CEB)     // 4001003 Dark Sight
+                  || (id == 0x00D72625);    // NightWalker VANISH (known-good control)
+    char line[200];
+    if (hot) {
+        const long n = InterlockedIncrement(&g_skillBufHits);
+        if (n > 300) {
+            return;
+        }
+        wsprintfA(line, "[combat] SKILLBUF id=%08X val=%d caller=%08X tot=%d n=%d\r\n",
+                  static_cast<unsigned>(id), value, caller, static_cast<int>(total),
+                  static_cast<int>(n));
+        OutputDebugStringA(line);
+        return;
+    }
+    // Non-whitelisted ids: keep a tiny budget so the hook's liveness is provable
+    // without flooding a per-frame caller.
+    if (total == 1 || InterlockedIncrement(&g_skillBufOther) <= 40) {
+        wsprintfA(line, "[combat] SKILLBUF id=%08X val=%d caller=%08X tot=%d (other)\r\n",
+                  static_cast<unsigned>(id), value, caller, static_cast<int>(total));
+        OutputDebugStringA(line);
+    }
+}
+
+extern "C" __declspec(naked) void CombatSkillBuffProbeCave(void) {
+    __asm {
+        pushad
+        lea  eax, [esp + 32]             ; pointer to the caller's return-address slot
+        push eax
+        push dword ptr [esp + 4]         ; original eax (buff value), saved by pushad
+        push ebp
+        call CombatSkillBuffProbeLog
+        add  esp, 12
+        popad
+        ; Re-emit 0x960086..0x96008D byte-exact. Written with _emit on purpose:
+        ; `or dword ptr [ebp-4],-1` may assemble as the 7-byte imm32 form, which
+        ; would desynchronise the resume point. Original bytes are
+        ;   83 4D FC FF   or  dword ptr [ebp-4], -1
+        ;   83 7D EC 00   cmp dword ptr [ebp-0x14], 0
+        _emit 0x83
+        _emit 0x4D
+        _emit 0xFC
+        _emit 0xFF
+        _emit 0x83
+        _emit 0x7D
+        _emit 0xEC
+        _emit 0x00
+        jmp  dword ptr [g_skillBufRet]
+    }
+}
+
+// ===========================================================================
 // R55 A9 - pre-requisite observer for "Assassinate needs Dark Sight".
 //
 // The static sweep (delivery note `交付-基址窗-取消暗杀隐身前置-静态勘察卷`)
@@ -634,33 +832,51 @@ extern "C" __declspec(naked) void CombatBonusFillCave(void) {
 // the gate is data-driven inside the generic skill-use chain. These two caves
 // answer the only question that matters before patching anything:
 //
-//   Q1 @ 0x950747  skill action dispatch  (arg [ebp+8] = skill id)
+//   Q1 @ 0x950747  attack/action dispatch (arg [ebp+8] = action code 205..234)
 //   Q2 @ 0x97DD39  skill send/animation   (arg [ebp+8] = request object)
 //
-// Compare two runs (Dark Sight on = castable / off = refused). If Q1 is hit in
-// both but Q2 only when stealthed, the gate sits between them; if Q1 stops
-// being hit, the gate is earlier. Logs are filtered to 4221001 / 4001003.
+// R59: Q1's argument is an action code, NOT a skill id (see the correction on
+// CombatPreProbeLog below). Read Q1 as "did the attack dispatcher run at all,
+// and with which action", and Q2 as "did a send happen". If the dispatcher
+// gains entries while Dark Sight is OFF but PDamage stays silent, the refusal
+// is inside the case body, between 0x950747 and the `call 0x78DF87`.
 // ===========================================================================
 int g_preProbe = 0;                 // [optional] assassinPreProbe, default 0
 volatile long g_preProbeHits = 0;
 volatile long g_preProbeSendHits = 0;
 unsigned int g_preRet1 = 0x0095074D;  // R56 fix: prologue is 6B (55 8B EC 8B 45 08)
 unsigned int g_preRet2 = 0x0097DD3F;  // R56 fix: same 6B prologue shape
+// R59: PDamage (0x78DF87) has exactly three callers and each lives in its own
+// routine. 0x950747 is only the first one; if the attack dispatcher never fires
+// while Assassinate still prints CRITHIT lines, the damage is coming through
+// one of the other two. Hook all three so one run settles it.
+//   0x953760  55 8B EC 51 53        (5B, resume 0x953765)
+//   0x95F065  55 8B EC 83 EC 10     (6B, resume 0x95F06B)
+unsigned int g_preRet3 = 0x00953765;
+unsigned int g_preRet4 = 0x0095F06B;
 
-extern "C" void CombatPreProbeLog(int tag, unsigned int value) {
+// R59 CORRECTION -- [ebp+8] is NOT a skill id.
+// 0x950747 opens with
+//     mov eax,[ebp+8] ; add eax,0xFFFFFF33 ; cmp eax,0x1D
+//     ja 0x9508A5     ; jmp [eax*4+0x9508A9]
+// i.e. a 30-entry jump table fed by 205..234 (0xCD..0xEA) = attack/action
+// codes, one case per action, several of which end in `call 0x78DF87`
+// (PDamage). R55/R56 filtered this argument against 0x406849, so *every* call
+// matched "not Assassinate" and returned early -- the zero hits that were read
+// as "dead function" were the filter's fault, not the code's. Print the raw
+// action code plus its second argument instead and let the log show the shape.
+extern "C" void CombatPreProbeLog(int tag, unsigned int action, unsigned int arg2) {
     if (g_preProbe == 0) {
         return;
     }
-    if (value != 0x00406849u && value != 0x003D0CEBu && value != 0x0014011Eu) {
-        return;   // 4221001 / 4001003 DarkSight / 1311xxxx filler
-    }
     const long n = InterlockedIncrement(&g_preProbeHits);
-    if (n > 200) {
+    if (n > 2400) {
         return;
     }
-    char line[160];
-    wsprintfA(line, "[combat] PREPROBE q=%d value=%08X n=%d\r\n",
-              tag, value, static_cast<int>(n));
+    char line[192];
+    wsprintfA(line, "[combat] ATKDISP q=%d act=%d arg=%08X t=%u n=%d\r\n",
+              tag, static_cast<int>(action), arg2,
+              static_cast<unsigned>(GetTickCount()), static_cast<int>(n));
     OutputDebugStringA(line);
 }
 
@@ -690,12 +906,13 @@ extern "C" __declspec(naked) void CombatPreProbeQ1Cave(void) {
     __asm {
         push ebp
         mov  ebp, esp
-        mov  eax, dword ptr [ebp + 8]      ; skill id (re-emit prologue)
+        mov  eax, dword ptr [ebp + 8]      ; action code 205..234 (re-emit prologue)
         pushad
-        push eax
+        push dword ptr [ebp + 0xC]
+        push dword ptr [ebp + 8]
         push 1
         call CombatPreProbeLog
-        add  esp, 8
+        add  esp, 12
         popad
         jmp  dword ptr [g_preRet1]
     }
@@ -717,6 +934,181 @@ extern "C" __declspec(naked) void CombatPreProbeQ2Cave(void) {
     }
 }
 
+extern "C" __declspec(naked) void CombatPreProbeQ3Cave(void) {
+    __asm {
+        push ebp
+        mov  ebp, esp
+        push ecx
+        push ebx                           ; re-emit 0x953760 prologue (5 bytes)
+        pushad
+        push dword ptr [ebp + 0xC]
+        push dword ptr [ebp + 8]
+        push 3
+        call CombatPreProbeLog
+        add  esp, 12
+        popad
+        jmp  dword ptr [g_preRet3]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPreProbeQ4Cave(void) {
+    __asm {
+        push ebp
+        mov  ebp, esp
+        sub  esp, 0x10                     ; re-emit 0x95F065 prologue (6 bytes)
+        pushad
+        push dword ptr [ebp + 0xC]
+        push dword ptr [ebp + 8]
+        push 4
+        call CombatPreProbeLog
+        add  esp, 12
+        popad
+        jmp  dword ptr [g_preRet4]
+    }
+}
+
+// ===========================================================================
+// R63 A9e - the skill-use request chain (CUserLocal::TryDoingSkill).
+//
+// R62 left exactly one open question: with Dark Sight OFF not a single damage
+// row is produced, and neither 0x950747 (action dispatch) nor 0x97DD39 (UI/COM)
+// is the reason. With a real call graph (capstone, call-target function starts)
+// the chain is:
+//
+//   0x966F7A   skill-use request. __thiscall, `ret 0xc`, returns bool.
+//              arg1 = skill id. Its refusal exit is `0x9693F0: xor esi,esi`.
+//     case 0x9690AE   (4221001, plus eax==0x28 / 0x20)
+//       0x969465   cast routine, first line `call 0x95B85A`; != 0 -> abort
+//         -> 0x950921  attack build -> PDamage 0x78DF87
+//
+// Three predicates inside 0x966F7A can refuse the request, and two more sit in
+// the cast routine. The last rung reached in a Dark-Sight-OFF run is the rung
+// immediately before the gate:
+//
+//   q=5   0x966F7A  request entered          (arg1 = skill id)
+//   q=6   0x967046  passed 0x537C7F(skill)   ("disabled skill" set at +0x770)
+//   q=7   0x967068  reached only when 0x4F0D45(this) != 0 -- i.e. the
+//                   "in that state" predicate was TRUE (esi = skill id)
+//   q=8   0x9690AE  the case body was entered
+//   q=9   0x969483  passed 0x95B85A          (inside the cast routine)
+//   q=10  0x950921  attack build reached
+//
+// 0x4F0D45 itself is `vtbl+8 -> obj`, then decode the WZ int pair at
+// [obj+0x1d4]/[obj+0x1dc] and return (value != 0) -- the same +0x1d4/+0xa54
+// node offsets that guard the 130% block, so it is a WZ-field predicate, not a
+// literal skill-id compare.
+// ===========================================================================
+static volatile long s_pathHits[12] = {0};
+unsigned int g_preRet5  = 0x00966F7F;   // 0x966F7A mov eax,0xADF88E     (5B)
+unsigned int g_preRet6  = 0x0096704C;   // 0x967046 cmp [edi+0x3228],ebx (6B)
+unsigned int g_preRet7  = 0x0096706E;   // 0x967068 cmp esi,0x406849      (6B)
+unsigned int g_preRet8  = 0x009690B3;   // 0x9690AE push [ebp-0x14]      (5B)
+unsigned int g_preRet9  = 0x00969489;   // 0x969483 mov eax,[esi+0x570]  (6B)
+unsigned int g_preRetA  = 0x00950926;   // 0x950921 mov eax,0xADE6E5     (5B)
+
+extern "C" void CombatPrePathLog(int tag, int value) {
+    if (g_preProbe == 0 || tag < 0 || tag > 11) {
+        return;
+    }
+    const long n = InterlockedIncrement(&s_pathHits[tag]);
+    if (tag == 5) {
+        // Every skill comes through here; keep a short window for all of them
+        // so the hook can be proven alive, then only 4221001.
+        if (value != 0x00406849 && n > 6) {
+            return;
+        }
+        if (n > 600) {
+            return;
+        }
+    } else if (n > 200) {
+        return;
+    }
+    char line[160];
+    wsprintfA(line, "[combat] APATH q=%d v=%d n=%d t=%u\r\n",
+              tag, value, static_cast<int>(n),
+              static_cast<unsigned>(GetTickCount()));
+    OutputDebugStringA(line);
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ5Cave(void) {
+    __asm {
+        pushad
+        push dword ptr [esp + 36]          ; arg1 = skill id (old esp + 4)
+        push 5
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        mov  eax, 0x00ADF88E               ; re-emit 0x966F7A
+        jmp  dword ptr [g_preRet5]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ6Cave(void) {
+    __asm {
+        pushad
+        push 0
+        push 6
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        cmp  dword ptr [edi + 0x3228], ebx ; re-emit 0x967046
+        jmp  dword ptr [g_preRet6]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ7Cave(void) {
+    __asm {
+        pushad
+        push esi
+        push 7
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        cmp  esi, 0x406849                 ; re-emit 0x967068 (6 bytes)
+        jmp  dword ptr [g_preRet7]         ; flags survive, 0x96706E consumes them
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ8Cave(void) {
+    __asm {
+        pushad
+        push 0
+        push 8
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        push dword ptr [ebp - 0x14]        ; re-emit 0x9690AE
+        mov  ecx, ebx
+        jmp  dword ptr [g_preRet8]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ9Cave(void) {
+    __asm {
+        pushad
+        push 0
+        push 9
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        mov  eax, dword ptr [esi + 0x570]  ; re-emit 0x969483
+        jmp  dword ptr [g_preRet9]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ10Cave(void) {
+    __asm {
+        pushad
+        push 0
+        push 10
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        mov  eax, 0x00ADE6E5               ; re-emit 0x950921
+        jmp  dword ptr [g_preRetA]
+    }
+}
+
 // ===========================================================================
 // R55 A10 - conditional bypass probe at 0x950C8C.
 //
@@ -730,8 +1122,31 @@ extern "C" __declspec(naked) void CombatPreProbeQ2Cave(void) {
 // path" rather than "refuse to cast". Config-gated (default 0) so the same dll
 // A/Bs both ways without a rebuild.
 // ===========================================================================
-int g_preBypass = 0;                // [optional] assassinPreBypass, default 0
+int g_preBypass = 0;                // [optional] assassinPreBypass: 0 off, 1 A10, 2 A14
 unsigned char g_preBypassOld[6] = {0};
+
+// R63 A14 helper: flip a single conditional jump opcode (`jne` -> `jmp`) after
+// verifying the original byte, so a mismatched client build can only ever
+// produce "SKIPPED bytes-mismatch" instead of corrupting unrelated code.
+static bool PatchFlipJcc(DWORD va, unsigned char from, unsigned char to, const char* tag) {
+    unsigned char old = *reinterpret_cast<unsigned char*>(va);
+    bool ok = false;
+    if (old == from) {
+        DWORD oldProtect = 0;
+        if (VirtualProtect(reinterpret_cast<void*>(va), 1, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+            *reinterpret_cast<unsigned char*>(va) = to;
+            VirtualProtect(reinterpret_cast<void*>(va), 1, oldProtect, &oldProtect);
+            ok = true;
+        }
+    }
+    char line[176];
+    wsprintfA(line, "[combat] prepatch %s %s @%08X old=%02X want=%02X\r\n",
+              tag,
+              ok ? "armed" : (old == from ? "FAILED" : "SKIPPED bytes-mismatch"),
+              va, old, from);
+    OutputDebugStringA(line);
+    return ok;
+}
 
 static bool PatchNop6(DWORD va, unsigned char* saved, const char* tag) {
     DWORD oldProtect = 0;
@@ -757,6 +1172,10 @@ extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp) 
     if (!IsDamageCopyRow(frameEbp)) {
         const int before = static_cast<int>(*dmg);
         CombatApplyDamageModifiers(dmg);
+        // R57 A12: the 14100005 passive has already landed by 0x790586, so this
+        // is the first point where the finisher can be told apart from rows
+        // 1..3. No-op for every other skill.
+        CombatAssassinFinisherFix(dmg, frameEbp);
         LogCritFrame(frameEbp, before, static_cast<int>(*dmg));
         return;
     }
@@ -1619,7 +2038,7 @@ static bool PatchImm32(DWORD va, unsigned int expect, unsigned int value, const 
 bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int shadowMelee,
              int mesoFinal, int shadowBcast, int mesoAttack, int assassinNative, int mesoAttackCd,
              int critFix, int assassinCharge, int assassinChargeProbe, int assassinPreProbe,
-             int assassinPreBypass, int assassinBonus) {
+             int assassinPreBypass, int assassinBonus, int skillBufProbe) {
     g_probeEnabled = enableProbe ? 1 : 0;
     // Negative budget switches on "print every row" (raw damage distribution).
     g_probeAll = (probeBudget < 0) ? 1 : 0;
@@ -1636,9 +2055,11 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     g_critFix = (critFix != 0) ? 1 : 0;
     g_assassinCharge = assassinCharge;   // R51 A6: >0 = fixed [ebp-8] (e.g. 130 => x1.30); 0 = off
     g_assassinBonus = assassinBonus;     // R56 A11: >0 = fill the skipped 130% block (130 => x1.30)
+    g_skillBufProbe = (skillBufProbe == 1) ? 1 : 0;   // R58 A13: buff-query observer
     g_chargeProbe = (assassinChargeProbe == 1) ? 1 : 0;   // R55 A8 sampler
     g_preProbe = (assassinPreProbe == 1) ? 1 : 0;         // R55 A9 observer
-    g_preBypass = (assassinPreBypass == 1) ? 1 : 0;       // R55 A10 conditional NOP
+    // 1 = R55 A10 (NOP 0x950C8C, dead branch); 2 = R63 A14 (0x96953E jne->jmp)
+    g_preBypass = (assassinPreBypass >= 1 && assassinPreBypass <= 2) ? assassinPreBypass : 0;
     g_critMode = (critMode == 1) ? 1 : ((critMode == 2 || critMode == 3) ? 2 : 0);
     if (siteMask <= 0) {
         siteMask = 1;
@@ -1719,18 +2140,40 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
         // it with a direct double multiply (g_assassinCharge/100). Only the
         // finisher reaches 0x790306; the first three rows take fldz at 0x7902B1.
         // Installed only when `assassinCharge` > 0; default 0 = untouched.
-        if (g_assassinOpen && g_assassinCharge > 0) {
-            g_assassinChargeFactor = static_cast<double>(g_assassinCharge) / 100.0;
+        if (g_assassinOpen && g_assassinCharge != 0) {
             armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeFinalCave),
                               0x00790306, "A7/assassin-charge-final", 12) || armed;
         }
         // R56 A11: observe the WZ 130% block, optionally fill it for the
         // finisher row that skips it. Pure observer when assassinBonus == 0.
-        if (g_assassinBonus > 0 || g_chargeProbe) {
+        if (g_assassinBonus != 0 || g_chargeProbe) {
             armed = PatchSite(reinterpret_cast<void*>(&CombatBonusFillCave),
                               0x00790376, "A11/bonus-block", 6) || armed;
         }
 #endif
+        // R58 A13: buff-query observer for the Dark Sight admission question.
+        // Verifies the 8 original bytes first -- a different BeiDou.exe build
+        // makes 0x960086 meaningless, and an 8-byte blind overwrite would
+        // corrupt whatever is there instead.
+        if (g_skillBufProbe) {
+            static const unsigned char kSkillBufExpect[8] = {
+                0x83, 0x4D, 0xFC, 0xFF, 0x83, 0x7D, 0xEC, 0x00
+            };
+            const unsigned char* p = reinterpret_cast<const unsigned char*>(0x00960086);
+            bool same = true;
+            for (int i = 0; i < 8; ++i) {
+                if (p[i] != kSkillBufExpect[i]) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                armed = PatchSite(reinterpret_cast<void*>(&CombatSkillBuffProbeCave),
+                                  0x00960086, "A13/skill-buff-probe", 8) || armed;
+            } else {
+                OutputDebugStringA("[combat] cave A13/skill-buff-probe SKIPPED bytes-mismatch\r\n");
+            }
+        }
         // R55 A8: pure observers, no writes. Only armed when explicitly asked.
         if (g_chargeProbe) {
             armed = PatchSite(reinterpret_cast<void*>(&CombatChargeProbeP1Cave),
@@ -1746,10 +2189,37 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                               0x00950747, "A9/Q1-action-dispatch", 6) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ2Cave),
                               0x0097DD39, "A9/Q2-skill-send", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ3Cave),
+                              0x00953760, "A9/Q3-pdamage-caller-b", 5) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ4Cave),
+                              0x0095F065, "A9/Q4-pdamage-caller-c", 6) || armed;
+            // R63 A9e: the skill-use request ladder (see the block comment).
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ5Cave),
+                              0x00966F7A, "A9e/Q5-skill-request", 5) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ6Cave),
+                              0x00967046, "A9e/Q6-skill-enabled", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ7Cave),
+                              0x00967068, "A9e/Q7-state-predicate", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ8Cave),
+                              0x009690AE, "A9e/Q8-case-body", 5) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ9Cave),
+                              0x00969483, "A9e/Q9-cast-entered", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ10Cave),
+                              0x00950921, "A9e/Q10-attack-build", 5) || armed;
         }
         // R55 A10: NOP the single skill-id-scoped `je 0x950AE8` for 4221001.
-        if (g_preBypass) {
+        if (g_preBypass == 1) {
             PatchNop6(0x00950C8C, g_preBypassOld, "A10/assassin-gate");
+        }
+        // R63 A14: the real Dark Sight gate for 4221001.
+        //   0x969535  mov ecx,esi ; call 0x4F0D45 ; test eax,eax
+        //   0x96953E  jne 0x96950C      <- in the hidden state: build the attack
+        //   0x969540  jmp 0x96961C      <- not hidden: `xor eax,eax` => refuse
+        // Flipping 0x75 to 0xEB makes the "hidden" path unconditional. The
+        // branch is reachable only when [skillEntry] == 0x406849, so nothing
+        // else in the client can be affected.
+        if (g_preBypass >= 2) {
+            PatchFlipJcc(0x0096953E, 0x75, 0xEB, "A14/assassin-darksight-jne");
         }
         if (g_shadowMelee) {
             // S5 sits on PDamage's `sub esp,0x1a8` prologue and re-executes it.
