@@ -998,7 +998,7 @@ extern "C" __declspec(naked) void CombatPreProbeQ4Cave(void) {
 // node offsets that guard the 130% block, so it is a WZ-field predicate, not a
 // literal skill-id compare.
 // ===========================================================================
-static volatile long s_pathHits[16] = {0};
+static volatile long s_pathHits[20] = {0};
 unsigned int g_preRet5  = 0x00966F7F;   // 0x966F7A mov eax,0xADF88E     (5B)
 unsigned int g_preRet6  = 0x0096704C;   // 0x967046 cmp [edi+0x3228],ebx (6B)
 unsigned int g_preRet7  = 0x0096706E;   // 0x967068 cmp esi,0x406849      (6B)
@@ -1006,9 +1006,12 @@ unsigned int g_preRet8  = 0x009690B3;   // 0x9690AE push [ebp-0x14]      (5B)
 unsigned int g_preRet9  = 0x00969489;   // 0x969483 mov eax,[esi+0x570]  (6B)
 unsigned int g_preRetA  = 0x00950926;   // 0x950921 mov eax,0xADE6E5     (5B)
 unsigned int g_preRetB  = 0x007902A1;   // 0x790298 mov eax,[ebp+0x10]  (3B) + 0x79029B push [eax+0x200] (6B)
+unsigned int g_preRetC  = 0x007902B7;   // 0x7902AD test eax,eax + pop ecx x2 + jne 0x7902B7 (6B)
+unsigned int g_preRetD  = 0x007902BD;   // 0x7902B7 push [ebp+0x3c] + mov ecx,[ebp+0x38] (6B)
+unsigned int g_preRetE  = 0x007902C8;   // 0x7902C2 push [eax+0xf0]  (6B)
 
 extern "C" void CombatPrePathLog(int tag, int value) {
-    if (g_preProbe == 0 || tag < 0 || tag > 15) {
+    if (g_preProbe == 0 || tag < 0 || tag > 19) {
         return;
     }
     const long n = InterlockedIncrement(&s_pathHits[tag]);
@@ -1153,6 +1156,90 @@ extern "C" __declspec(naked) void CombatPrePathQ11Cave(void) {
         mov  eax, dword ptr [ebp + 0x10]   ; re-emit 0x790298 (3B)
         push dword ptr [eax + 0x200]       ; re-emit 0x79029B (6B)
         jmp  dword ptr [g_preRetB]
+    }
+}
+
+// ===========================================================================
+// R65 Q13/Q14/Q16 - walk the rest of the 4221001-only block.
+//
+// R64 §7.6 (fifth round) proved the head is fine: q=11 = 0x00BF3D54 (a real
+// heap object) and q=12 = 0 (its +0x200 key). 0x416563 turned out NOT to be a
+// WZ decoder: it hashes [arg0] / [arg0+4] with the key at arg1 and compares
+// the result to it, i.e. a hash-map lookup. A key of 0 can only make the
+// lookup miss, which returns 0 and falls into `fldz` -> harmless. So the fault
+// must be after the branch:
+//
+//   0x7902AD test eax,eax / pop ecx / pop ecx / jne 0x7902B7
+//   0x7902B7 push [ebp+0x3c] / mov ecx,[ebp+0x38] / call 0x760f23
+//   0x7902C2 push [eax+0xf0]      <-- faults if 0x760f23 returned nothing
+//
+// The first row DOES take the 0x7902B7 path (it produced real damage, which
+// the fldz branch cannot), so 0x760f23's return value is the prime suspect.
+// It is a SEH-wrapped object method (`mov eax,0xab4718; call 0xa60b98`) that
+// early-outs to 0x7610B4 when [ecx+0x5c] is null.
+//
+// q=13 = 0x416563 return, q=14/q=15 = [ebp+0x38]/[ebp+0x3c],
+// q=16 = 0x760f23 return, q=17 = that object's +0xf0.
+// ===========================================================================
+extern "C" __declspec(naked) void CombatPrePathQ13Cave(void) {
+    __asm {
+        pushad
+        push eax                           ; q=13: 0x416563 return value
+        push 13
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        add  esp, 8                        ; re-emit 0x7902AF/0x7902B0 (pop ecx x2)
+        test eax, eax                      ; re-emit 0x7902AD
+        je   q13_miss
+        mov  eax, 0x007902B7               ; found -> 0x7902B7 (`jmp imm` is C2415)
+        jmp  eax
+    q13_miss:
+        mov  eax, 0x007902B3               ; not found -> fldz at 0x7902B3
+        jmp  eax
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ14Cave(void) {
+    __asm {
+        pushad
+        push dword ptr [ebp + 0x3c]        ; q=14: second arg of 0x760f23
+        push 14
+        call CombatPrePathLog
+        add  esp, 8
+        push dword ptr [ebp + 0x38]        ; q=15: first arg (ecx)
+        push 15
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        push dword ptr [ebp + 0x3c]        ; re-emit 0x7902B7 (3B)
+        mov  ecx, dword ptr [ebp + 0x38]   ; re-emit 0x7902BA (3B)
+        jmp  dword ptr [g_preRetD]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPrePathQ16Cave(void) {
+    __asm {
+        pushad
+        push eax                           ; q=16: 0x760f23 return value
+        push 16
+        call CombatPrePathLog
+        add  esp, 8
+        mov  ecx, eax                      ; guard the deref for telemetry only
+        xor  edx, edx
+        cmp  ecx, 0x10000
+        jb   q16_skip
+        cmp  ecx, 0x7FFFFFF0
+        ja   q16_skip
+        mov  edx, dword ptr [ecx + 0xf0]
+    q16_skip:
+        push edx                           ; q=17: [ret+0xf0]
+        push 17
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        push dword ptr [eax + 0xf0]        ; re-emit 0x7902C2 (6B), may still fault
+        jmp  dword ptr [g_preRetE]
     }
 }
 
@@ -2255,6 +2342,12 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                               0x00950921, "A9e/Q10-attack-build", 5) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ11Cave),
                               0x00790298, "A9e/Q11-assassin-block-head", 9) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ13Cave),
+                              0x007902AD, "A9e/Q13-hash-lookup-ret", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ14Cave),
+                              0x007902B7, "A9e/Q14-time-args", 6) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ16Cave),
+                              0x007902C2, "A9e/Q16-time-obj-ret", 6) || armed;
         }
         // R55 A10: NOP the single skill-id-scoped `je 0x950AE8` for 4221001.
         if (g_preBypass == 1) {
