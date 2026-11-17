@@ -1,10 +1,14 @@
 #pragma once
+// R48: tier39 needs the R39 byte-for-byte status-bar caves. Keep the R41
+// configuration-driven caves behind the same compile-time gate as the UI keys.
+#include "fusion_tier.h"
 // R41 baseline merge: the three status-bar caves now honour [statusbar].
 // Defaults reproduce the previous hard-coded behaviour exactly:
 //   nStatusBarX = -1     -> keep whatever x the client passed (ebx / 0 / edi)
 //   nStatusBarMove* = 1  -> move the bar by nStatusBarY
 //   nStatusBarChatX/BgX = 0 -> no extra offset
 int nStatusBarY = 0;
+#if FUSION_TIER >= 41
 int nStatusBarX = -1;
 int nStatusBarMoveItems = 1;
 int nStatusBarMoveFrame = 1;
@@ -13,7 +17,9 @@ int nStatusBarBgX = 0;
 // The client's own y constant (0x8CFD55: push 0x16). Used when a move switch
 // is off, so "off" means the untouched client layout, not "y = 0".
 int nStatusBarNativeY = 0x16;
+#endif
 
+#if FUSION_TIER >= 41
 __declspec(naked) void AdjustStatusBar() {
 	__asm {
 		mov  eax, nStatusBarY
@@ -74,6 +80,36 @@ __declspec(naked) void AdjustStatusBarInput() {
 		jmp dword ptr[dwStatusBarInputPosRetn]
 	}
 }
+#else
+// R39 baseline caves: exactly the upstream f72ea06 bytes (no config, no eax
+// scratch). Compiled in below tier 41 so tier39 reproduces the known-good UI.
+__declspec(naked) void AdjustStatusBar() {
+	__asm {
+		push nStatusBarY
+		push ebx // horizontal position; 0
+		mov ecx, esi
+		jmp dword ptr[dwStatusBarPosRetn]
+	}
+}
+
+__declspec(naked) void AdjustStatusBarBG() {
+	__asm {
+		push nStatusBarY
+		movsd
+		push 0
+		jmp dword ptr[dwStatusBarBackgroundPosRetn]
+	}
+}
+
+__declspec(naked) void AdjustStatusBarInput() {
+	__asm {
+		push nStatusBarY
+		push edi
+		lea ecx, [esi + 0x0CD0]
+		jmp dword ptr[dwStatusBarInputPosRetn]
+	}
+}
+#endif
 
 __declspec(naked) void PositionLoginDlg() {
 	__asm {

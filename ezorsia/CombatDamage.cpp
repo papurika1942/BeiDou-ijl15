@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "fusion_tier.h"
 #include "CombatDamage.h"
 #include "CombatHooks.h"
 
@@ -1281,6 +1282,7 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                                   0x0078E160, "AN1/assassin-native", 6) || armed;
             }
         }
+#if FUSION_TIER >= 40
         if (g_critFix) {
             // R40 A5: 0x7901A9  DC 0D F0 14 AF 00  =>  fmul [0xaf14f0]
             // Replaces the snapshot-based add with `dmg *= cd/100` on the live
@@ -1288,6 +1290,7 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
             armed = PatchSite(reinterpret_cast<void*>(&CombatCritScaleCave),
                               0x007901A9, "A5/crit-scale", 6) || armed;
         }
+#endif
         if (g_shadowMelee) {
             // S5 sits on PDamage's `sub esp,0x1a8` prologue and re-executes it.
             armed = PatchSite(reinterpret_cast<void*>(&CombatShadowExpandCave),
