@@ -998,16 +998,17 @@ extern "C" __declspec(naked) void CombatPreProbeQ4Cave(void) {
 // node offsets that guard the 130% block, so it is a WZ-field predicate, not a
 // literal skill-id compare.
 // ===========================================================================
-static volatile long s_pathHits[12] = {0};
+static volatile long s_pathHits[16] = {0};
 unsigned int g_preRet5  = 0x00966F7F;   // 0x966F7A mov eax,0xADF88E     (5B)
 unsigned int g_preRet6  = 0x0096704C;   // 0x967046 cmp [edi+0x3228],ebx (6B)
 unsigned int g_preRet7  = 0x0096706E;   // 0x967068 cmp esi,0x406849      (6B)
 unsigned int g_preRet8  = 0x009690B3;   // 0x9690AE push [ebp-0x14]      (5B)
 unsigned int g_preRet9  = 0x00969489;   // 0x969483 mov eax,[esi+0x570]  (6B)
 unsigned int g_preRetA  = 0x00950926;   // 0x950921 mov eax,0xADE6E5     (5B)
+unsigned int g_preRetB  = 0x007902A1;   // 0x790298 mov eax,[ebp+0x10]  (3B) + 0x79029B push [eax+0x200] (6B)
 
 extern "C" void CombatPrePathLog(int tag, int value) {
-    if (g_preProbe == 0 || tag < 0 || tag > 11) {
+    if (g_preProbe == 0 || tag < 0 || tag > 15) {
         return;
     }
     const long n = InterlockedIncrement(&s_pathHits[tag]);
@@ -1106,6 +1107,52 @@ extern "C" __declspec(naked) void CombatPrePathQ10Cave(void) {
         popad
         mov  eax, 0x00ADE6E5               ; re-emit 0x950921
         jmp  dword ptr [g_preRetA]
+    }
+}
+
+// ===========================================================================
+// R64 Q11 - the first statement of the 4221001-only block at 0x790298.
+//
+// R64 telemetry: with A14 (Dark Sight gate) open, the first row reaches P2
+// (0x79028F) but never P3 (0x790312). The `jne 0x790312` right after P2 was
+// NOT taken, so execution entered the Assassinate-only block. The first row
+// takes the `fldz` branch at 0x7902B1, which skips A7's 0x790306 entirely --
+// which is exactly why turning A7 off changed nothing.
+//
+// So the fault is at the block's head:
+//   0x790298  mov  eax,[ebp+0x10]      ; the CUser/player object
+//   0x79029B  push [eax+0x200]         ; WZ node pair (+0x1F8 / +0x200)
+//   0x7902A8  call 0x416563            ; WZ int decoder
+//
+// Q11 logs the raw pointer (q=11) and the +0x200 node (q=12), the latter only
+// when the pointer looks like a real heap/static address. If [ebp+0x10] is 0
+// or garbage in the bare (non-hidden) state, that is the whole story: A14
+// opens the gate but the attack-build never initialised this object, so the
+// WZ decode reads through a dangling pointer.
+// ===========================================================================
+extern "C" __declspec(naked) void CombatPrePathQ11Cave(void) {
+    __asm {
+        pushad
+        push dword ptr [ebp + 0x10]        ; q=11: the object pointer itself
+        push 11
+        call CombatPrePathLog
+        add  esp, 8
+        mov  ecx, dword ptr [ebp + 0x10]   ; guard: only deref a plausible address
+        xor  edx, edx
+        cmp  ecx, 0x10000
+        jb   q11_skip
+        cmp  ecx, 0x7FFFFFF0
+        ja   q11_skip
+        mov  edx, dword ptr [ecx + 0x200]
+    q11_skip:
+        push edx                           ; q=12: the WZ node at +0x200
+        push 12
+        call CombatPrePathLog
+        add  esp, 8
+        popad
+        mov  eax, dword ptr [ebp + 0x10]   ; re-emit 0x790298 (3B)
+        push dword ptr [eax + 0x200]       ; re-emit 0x79029B (6B)
+        jmp  dword ptr [g_preRetB]
     }
 }
 
@@ -2206,6 +2253,8 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                               0x00969483, "A9e/Q9-cast-entered", 6) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ10Cave),
                               0x00950921, "A9e/Q10-attack-build", 5) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ11Cave),
+                              0x00790298, "A9e/Q11-assassin-block-head", 9) || armed;
         }
         // R55 A10: NOP the single skill-id-scoped `je 0x950AE8` for 4221001.
         if (g_preBypass == 1) {
