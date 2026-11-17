@@ -552,6 +552,81 @@ extern "C" __declspec(naked) void CombatChargeProbeP3Cave(void) {
 }
 
 // ===========================================================================
+// R56 A11 - the 130% block that sits AFTER the finisher's charge stage.
+//
+// The R55 three-point sampler closed the question with data: on every row the
+// damage is unchanged from P1 to P3, and then the final number is exactly
+// dmg * 1.30 while CRITFRAME prints base8=130. Disassembly of the fall-through
+// block 0x790312..0x790375:
+//
+//   0x790312  mov  edi,[ebp+0x10]
+//   0x790315  if (len([edi+0xa54]) <= 0) skip to 0x790376   ; collection guard
+//   0x790340  lv   = 0x7616F6(skill, key, &tmp)
+//   0x79034C  node = 0x760F23(lv)
+//   0x790362  [ebp-8] = GetInt(node+0xd0)                   ; 130
+//   0x79036A  dmg *= [ebp-8] * 0.01                         ; => x1.30
+//
+// So the 30% the four hits disagree on is WZ driven and lives here, not in the
+// charge timer. The finisher (j=0/1) never reaches 0x790362 -- its
+// [ebp+0x10]+0xa54 collection is empty -- so its base8 keeps the charge value
+// (1..5) and the row ends up 30% short of the other three. That, not "lost
+// charge", is why the fourth hit looked low in R53/R54.
+//
+// 0x790376 is a clean 6-byte site (`FF B7 DC 01 00 00` = push [edi+0x1dc]) and
+// sits between the two WZ multiplier blocks, so it observes the final base8 of
+// both paths. A11 logs there and, when `assassinBonus` > 0, multiplies the
+// short rows by assassinBonus/100. Default 0 = pure observer.
+// ===========================================================================
+int g_assassinBonus = 0;                 // [optional] assassinBonus, 0 = off
+volatile long g_bonusProbeHits = 0;
+unsigned int g_bonusRet = 0x0079037C;    // past the 6-byte push, at `add edi,0x1d4`
+
+extern "C" void CombatBonusFill(const void* frameEbp) {
+    if (frameEbp == 0 || (g_chargeProbe == 0 && g_assassinBonus <= 0)) {
+        return;
+    }
+    const char* f = static_cast<const char*>(frameEbp);
+    if (*reinterpret_cast<const int*>(f - 0x28) != 0x00406849) {
+        return;   // 4221001 only
+    }
+    const int b8 = *reinterpret_cast<const int*>(f - 8);
+    double* dmg = reinterpret_cast<double*>(const_cast<char*>(f) - 0x20);
+    const int before = static_cast<int>(*dmg);
+    int extra = 0;
+    if (g_assassinBonus > 0 && b8 < 100) {
+        // 0x790362 was skipped (finisher): restore parity with rows 1..3.
+        *dmg *= static_cast<double>(g_assassinBonus) / 100.0;
+        extra = g_assassinBonus;
+    }
+    const long n = InterlockedIncrement(&g_bonusProbeHits);
+    if (n > 300) {
+        return;
+    }
+    char line[200];
+    wsprintfA(line,
+              "[combat] CPROBE p=4 b8=%d in=%d out=%d cd=%d row=%d j=%d/%d extra=%d n=%d\r\n",
+              b8, before, static_cast<int>(*dmg),
+              *reinterpret_cast<const int*>(f - 0x34),
+              *reinterpret_cast<const int*>(f - 0x40),
+              *reinterpret_cast<const int*>(f + 0x24),
+              *reinterpret_cast<const int*>(f + 0x20),
+              extra, static_cast<int>(n));
+    OutputDebugStringA(line);
+}
+
+extern "C" __declspec(naked) void CombatBonusFillCave(void) {
+    __asm {
+        pushad
+        push ebp
+        call CombatBonusFill
+        add  esp, 4
+        popad
+        push dword ptr [edi + 0x1DC]     ; re-emit 0x790376 (6 bytes)
+        jmp  dword ptr [g_bonusRet]
+    }
+}
+
+// ===========================================================================
 // R55 A9 - pre-requisite observer for "Assassinate needs Dark Sight".
 //
 // The static sweep (delivery note `交付-基址窗-取消暗杀隐身前置-静态勘察卷`)
@@ -569,8 +644,8 @@ extern "C" __declspec(naked) void CombatChargeProbeP3Cave(void) {
 int g_preProbe = 0;                 // [optional] assassinPreProbe, default 0
 volatile long g_preProbeHits = 0;
 volatile long g_preProbeSendHits = 0;
-unsigned int g_preRet1 = 0x0095074C;
-unsigned int g_preRet2 = 0x0097DD3E;
+unsigned int g_preRet1 = 0x0095074D;  // R56 fix: prologue is 6B (55 8B EC 8B 45 08)
+unsigned int g_preRet2 = 0x0097DD3F;  // R56 fix: same 6B prologue shape
 
 extern "C" void CombatPreProbeLog(int tag, unsigned int value) {
     if (g_preProbe == 0) {
@@ -1544,7 +1619,7 @@ static bool PatchImm32(DWORD va, unsigned int expect, unsigned int value, const 
 bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int shadowMelee,
              int mesoFinal, int shadowBcast, int mesoAttack, int assassinNative, int mesoAttackCd,
              int critFix, int assassinCharge, int assassinChargeProbe, int assassinPreProbe,
-             int assassinPreBypass) {
+             int assassinPreBypass, int assassinBonus) {
     g_probeEnabled = enableProbe ? 1 : 0;
     // Negative budget switches on "print every row" (raw damage distribution).
     g_probeAll = (probeBudget < 0) ? 1 : 0;
@@ -1560,6 +1635,7 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     g_assassinNative = (assassinNative != 0) ? 1 : 0;
     g_critFix = (critFix != 0) ? 1 : 0;
     g_assassinCharge = assassinCharge;   // R51 A6: >0 = fixed [ebp-8] (e.g. 130 => x1.30); 0 = off
+    g_assassinBonus = assassinBonus;     // R56 A11: >0 = fill the skipped 130% block (130 => x1.30)
     g_chargeProbe = (assassinChargeProbe == 1) ? 1 : 0;   // R55 A8 sampler
     g_preProbe = (assassinPreProbe == 1) ? 1 : 0;         // R55 A9 observer
     g_preBypass = (assassinPreBypass == 1) ? 1 : 0;       // R55 A10 conditional NOP
@@ -1573,9 +1649,9 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     {
         char cfg[256];
         wsprintfA(cfg,
-                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d charge=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d cp=%d pre=%d byp=%d\r\n",
+                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d charge=%d bonus=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d cp=%d pre=%d byp=%d\r\n",
                   critMode, g_critMode, g_assassinOpen, g_assassinNative, g_critFix,
-                  g_assassinCharge, siteMask,
+                  g_assassinCharge, g_assassinBonus, siteMask,
                   g_shadowMelee, g_shadowBcast, g_mesoFinal, g_mesoAttack, g_mesoAtkCd,
                   g_probeEnabled, g_chargeProbe, g_preProbe, g_preBypass);
         OutputDebugStringA(cfg);
@@ -1648,6 +1724,12 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
             armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeFinalCave),
                               0x00790306, "A7/assassin-charge-final", 12) || armed;
         }
+        // R56 A11: observe the WZ 130% block, optionally fill it for the
+        // finisher row that skips it. Pure observer when assassinBonus == 0.
+        if (g_assassinBonus > 0 || g_chargeProbe) {
+            armed = PatchSite(reinterpret_cast<void*>(&CombatBonusFillCave),
+                              0x00790376, "A11/bonus-block", 6) || armed;
+        }
 #endif
         // R55 A8: pure observers, no writes. Only armed when explicitly asked.
         if (g_chargeProbe) {
@@ -1661,9 +1743,9 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
         // R55 A9: pre-requisite observers for "Assassinate needs Dark Sight".
         if (g_preProbe) {
             armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ1Cave),
-                              0x00950747, "A9/Q1-action-dispatch", 5) || armed;
+                              0x00950747, "A9/Q1-action-dispatch", 6) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ2Cave),
-                              0x0097DD39, "A9/Q2-skill-send", 5) || armed;
+                              0x0097DD39, "A9/Q2-skill-send", 6) || armed;
         }
         // R55 A10: NOP the single skill-id-scoped `je 0x950AE8` for 4221001.
         if (g_preBypass) {
