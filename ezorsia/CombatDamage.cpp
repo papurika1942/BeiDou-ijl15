@@ -456,6 +456,227 @@ extern "C" __declspec(naked) void CombatAssassinChargeCave(void) {
     }
 }
 
+// ===========================================================================
+// R55 A8 - three-way sampler for the "first three rows" charge multiplier.
+//
+// R54 proved that the first three rows of 4221001 carry an extra `t/3+1`
+// factor (1.690 at ~2s, 13.000 at 36s) that does NOT come from 0x790306 (the
+// finisher path keeps base8=130 there). Static x87 walking already produced
+// one wrong answer, so this round measures instead of guessing: three 5..9 byte
+// caves print (base8, dmg, cd) at the three branch boundaries of PDamage:
+//
+//   P1 @ 0x7901DD  right after the crit block (A5 resume), x87 stack empty
+//   P2 @ 0x79028F  entry of the 4221001-only block
+//   P3 @ 0x790312  exit of that block (finisher resume, right after A7's patch)
+//
+// Reading the deltas between P1/P2/P3 localises which segment owns the factor.
+// Nothing is written back: all three caves are pure observers.
+// ===========================================================================
+int g_chargeProbe = 0;              // [optional] assassinChargeProbe, default 0
+volatile long g_chargeProbeHits = 0;
+// P1 must swallow BOTH the 6-byte `cmp [ebp+0x34],0` and the 6-byte
+// `je 0x79028F` that follows it -- a 6-byte cave would leave 0F 84 dangling and
+// the resume would land inside the je's rel32. The cave rebuilds the branch.
+unsigned int g_cprobeRet1 = 0x007901E7;   // past cmp+je, at `cmp [ebp-0x28],0x3EE1AB`
+unsigned int g_cprobeJe1  = 0x0079028F;   // the original je target (assassin block)
+unsigned int g_cprobeRet2 = 0x00790296;
+unsigned int g_cprobeRet3 = 0x0079031B;
+
+extern "C" void CombatChargeProbeLog(int tag, const void* frameEbp) {
+    if (g_chargeProbe == 0 || frameEbp == 0) {
+        return;
+    }
+    const long n = InterlockedIncrement(&g_chargeProbeHits);
+    if (n > 300) {
+        return;
+    }
+    const char* f = static_cast<const char*>(frameEbp);
+    // Only 4221001 rows matter; other skills would flood the buffer.
+    if (*reinterpret_cast<const int*>(f - 0x28) != 0x00406849) {
+        return;
+    }
+    char line[192];
+    wsprintfA(line,
+              "[combat] CPROBE p=%d b8=%d dmg=%d cd=%d row=%d j=%d/%d n=%d\r\n",
+              tag, *reinterpret_cast<const int*>(f - 8),
+              static_cast<int>(*reinterpret_cast<const double*>(f - 0x20)),
+              *reinterpret_cast<const int*>(f - 0x34),
+              *reinterpret_cast<const int*>(f - 0x40),
+              *reinterpret_cast<const int*>(f + 0x24),
+              *reinterpret_cast<const int*>(f + 0x20),
+              static_cast<int>(n));
+    OutputDebugStringA(line);
+}
+
+extern "C" __declspec(naked) void CombatChargeProbeP1Cave(void) {
+    __asm {
+        pushad
+        push ebp
+        push 1
+        call CombatChargeProbeLog
+        add  esp, 8
+        popad
+        cmp  dword ptr [ebp + 0x34], 0     ; re-emit 0x7901DD (6 bytes)
+        jne  p1_fall
+        jmp  dword ptr [g_cprobeJe1]       ; re-emit 0x7901E1 `je 0x79028F`
+    p1_fall:
+        jmp  dword ptr [g_cprobeRet1]
+    }
+}
+
+extern "C" __declspec(naked) void CombatChargeProbeP2Cave(void) {
+    __asm {
+        pushad
+        push ebp
+        push 2
+        call CombatChargeProbeLog
+        add  esp, 8
+        popad
+        cmp  dword ptr [ebp - 0x28], 0x00406849   ; re-emit 0x79028F (7 bytes)
+        jmp  dword ptr [g_cprobeRet2]
+    }
+}
+
+extern "C" __declspec(naked) void CombatChargeProbeP3Cave(void) {
+    __asm {
+        pushad
+        push ebp
+        push 3
+        call CombatChargeProbeLog
+        add  esp, 8
+        popad
+        mov  edi, dword ptr [ebp + 0x10]          ; re-emit 0x790312 (3 bytes)
+        push dword ptr [edi + 0xA5C]              ; re-emit 0x790315 (6 bytes)
+        jmp  dword ptr [g_cprobeRet3]
+    }
+}
+
+// ===========================================================================
+// R55 A9 - pre-requisite observer for "Assassinate needs Dark Sight".
+//
+// The static sweep (delivery note `交付-基址窗-取消暗杀隐身前置-静态勘察卷`)
+// proved that none of the 19 references to 0x406849 is an admission check, so
+// the gate is data-driven inside the generic skill-use chain. These two caves
+// answer the only question that matters before patching anything:
+//
+//   Q1 @ 0x950747  skill action dispatch  (arg [ebp+8] = skill id)
+//   Q2 @ 0x97DD39  skill send/animation   (arg [ebp+8] = request object)
+//
+// Compare two runs (Dark Sight on = castable / off = refused). If Q1 is hit in
+// both but Q2 only when stealthed, the gate sits between them; if Q1 stops
+// being hit, the gate is earlier. Logs are filtered to 4221001 / 4001003.
+// ===========================================================================
+int g_preProbe = 0;                 // [optional] assassinPreProbe, default 0
+volatile long g_preProbeHits = 0;
+volatile long g_preProbeSendHits = 0;
+unsigned int g_preRet1 = 0x0095074C;
+unsigned int g_preRet2 = 0x0097DD3E;
+
+extern "C" void CombatPreProbeLog(int tag, unsigned int value) {
+    if (g_preProbe == 0) {
+        return;
+    }
+    if (value != 0x00406849u && value != 0x003D0CEBu && value != 0x0014011Eu) {
+        return;   // 4221001 / 4001003 DarkSight / 1311xxxx filler
+    }
+    const long n = InterlockedIncrement(&g_preProbeHits);
+    if (n > 200) {
+        return;
+    }
+    char line[160];
+    wsprintfA(line, "[combat] PREPROBE q=%d value=%08X n=%d\r\n",
+              tag, value, static_cast<int>(n));
+    OutputDebugStringA(line);
+}
+
+// Q2 gets its own logger: the first dword of the request object is *assumed* to
+// be the skill id, which is unverified, so this one does NOT filter -- it prints
+// the first 40 sends with both the pointer and the dword so the assumption can
+// be checked from the log itself.
+extern "C" void CombatPreProbeSend(int tag, unsigned int obj) {
+    if (g_preProbe == 0) {
+        return;
+    }
+    const long n = InterlockedIncrement(&g_preProbeSendHits);
+    if (n > 40) {
+        return;
+    }
+    unsigned int id = 0;
+    if (obj != 0 && IsBadReadPtr(reinterpret_cast<const void*>(obj), 4) == 0) {
+        id = *reinterpret_cast<const unsigned int*>(obj);
+    }
+    char line[176];
+    wsprintfA(line, "[combat] PREPROBE q=%d obj=%08X id=%08X n=%d\r\n",
+              tag, obj, id, static_cast<int>(n));
+    OutputDebugStringA(line);
+}
+
+extern "C" __declspec(naked) void CombatPreProbeQ1Cave(void) {
+    __asm {
+        push ebp
+        mov  ebp, esp
+        mov  eax, dword ptr [ebp + 8]      ; skill id (re-emit prologue)
+        pushad
+        push eax
+        push 1
+        call CombatPreProbeLog
+        add  esp, 8
+        popad
+        jmp  dword ptr [g_preRet1]
+    }
+}
+
+extern "C" __declspec(naked) void CombatPreProbeQ2Cave(void) {
+    __asm {
+        push ebp
+        mov  ebp, esp
+        mov  eax, dword ptr [ebp + 8]      ; request object (re-emit prologue)
+        pushad
+        push eax
+        push 2
+        call CombatPreProbeSend
+        add  esp, 8
+        popad
+        mov  eax, dword ptr [ebp + 8]      ; restore the prologue's eax
+        jmp  dword ptr [g_preRet2]
+    }
+}
+
+// ===========================================================================
+// R55 A10 - conditional bypass probe at 0x950C8C.
+//
+// 0x950C87 `cmp eax,0x406849` / 0x950C8C `je 0x950AE8` is the ONLY place in
+// the whole exe that tests the Assassinate id and then jumps straight to the
+// abort epilogue (0x950AE8: `or [ebp-4],-1; jmp 0x9513A5`). Because the compare
+// immediately above already pinned eax to 0x406849, NOPing this one je is
+// inherently skill-id-scoped: no other skill can reach it.
+//
+// It is a PROBE, not a conclusion: the branch may be "skip the special-action
+// path" rather than "refuse to cast". Config-gated (default 0) so the same dll
+// A/Bs both ways without a rebuild.
+// ===========================================================================
+int g_preBypass = 0;                // [optional] assassinPreBypass, default 0
+unsigned char g_preBypassOld[6] = {0};
+
+static bool PatchNop6(DWORD va, unsigned char* saved, const char* tag) {
+    DWORD oldProtect = 0;
+    bool ok = false;
+    if (VirtualProtect(reinterpret_cast<void*>(va), 6, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        for (int i = 0; i < 6; ++i) {
+            saved[i] = reinterpret_cast<unsigned char*>(va)[i];
+            reinterpret_cast<unsigned char*>(va)[i] = 0x90;
+        }
+        VirtualProtect(reinterpret_cast<void*>(va), 6, oldProtect, &oldProtect);
+        ok = true;
+    }
+    char line[176];
+    wsprintfA(line, "[combat] prepatch %s %s @%08X old=%02X%02X%02X%02X%02X%02X\r\n",
+              tag, ok ? "armed" : "FAILED", va,
+              saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]);
+    OutputDebugStringA(line);
+    return ok;
+}
+
 extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp);
 extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp) {
     if (!IsDamageCopyRow(frameEbp)) {
@@ -1322,7 +1543,8 @@ static bool PatchImm32(DWORD va, unsigned int expect, unsigned int value, const 
 
 bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int shadowMelee,
              int mesoFinal, int shadowBcast, int mesoAttack, int assassinNative, int mesoAttackCd,
-             int critFix, int assassinCharge) {
+             int critFix, int assassinCharge, int assassinChargeProbe, int assassinPreProbe,
+             int assassinPreBypass) {
     g_probeEnabled = enableProbe ? 1 : 0;
     // Negative budget switches on "print every row" (raw damage distribution).
     g_probeAll = (probeBudget < 0) ? 1 : 0;
@@ -1338,6 +1560,9 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     g_assassinNative = (assassinNative != 0) ? 1 : 0;
     g_critFix = (critFix != 0) ? 1 : 0;
     g_assassinCharge = assassinCharge;   // R51 A6: >0 = fixed [ebp-8] (e.g. 130 => x1.30); 0 = off
+    g_chargeProbe = (assassinChargeProbe == 1) ? 1 : 0;   // R55 A8 sampler
+    g_preProbe = (assassinPreProbe == 1) ? 1 : 0;         // R55 A9 observer
+    g_preBypass = (assassinPreBypass == 1) ? 1 : 0;       // R55 A10 conditional NOP
     g_critMode = (critMode == 1) ? 1 : ((critMode == 2 || critMode == 3) ? 2 : 0);
     if (siteMask <= 0) {
         siteMask = 1;
@@ -1348,11 +1573,11 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     {
         char cfg[256];
         wsprintfA(cfg,
-                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d charge=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d\r\n",
+                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d charge=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d cp=%d pre=%d byp=%d\r\n",
                   critMode, g_critMode, g_assassinOpen, g_assassinNative, g_critFix,
                   g_assassinCharge, siteMask,
                   g_shadowMelee, g_shadowBcast, g_mesoFinal, g_mesoAttack, g_mesoAtkCd,
-                  g_probeEnabled);
+                  g_probeEnabled, g_chargeProbe, g_preProbe, g_preBypass);
         OutputDebugStringA(cfg);
         if (critMode == 2) {
             OutputDebugStringA("[combat] note: A1/A2 need damageCrit=3, mode 2 alone skips them\r\n");
@@ -1424,6 +1649,26 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                               0x00790306, "A7/assassin-charge-final", 12) || armed;
         }
 #endif
+        // R55 A8: pure observers, no writes. Only armed when explicitly asked.
+        if (g_chargeProbe) {
+            armed = PatchSite(reinterpret_cast<void*>(&CombatChargeProbeP1Cave),
+                              0x007901DD, "A8/P1-after-crit", 10) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatChargeProbeP2Cave),
+                              0x0079028F, "A8/P2-assassin-entry", 7) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatChargeProbeP3Cave),
+                              0x00790312, "A8/P3-assassin-exit", 9) || armed;
+        }
+        // R55 A9: pre-requisite observers for "Assassinate needs Dark Sight".
+        if (g_preProbe) {
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ1Cave),
+                              0x00950747, "A9/Q1-action-dispatch", 5) || armed;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatPreProbeQ2Cave),
+                              0x0097DD39, "A9/Q2-skill-send", 5) || armed;
+        }
+        // R55 A10: NOP the single skill-id-scoped `je 0x950AE8` for 4221001.
+        if (g_preBypass) {
+            PatchNop6(0x00950C8C, g_preBypassOld, "A10/assassin-gate");
+        }
         if (g_shadowMelee) {
             // S5 sits on PDamage's `sub esp,0x1a8` prologue and re-executes it.
             armed = PatchSite(reinterpret_cast<void*>(&CombatShadowExpandCave),

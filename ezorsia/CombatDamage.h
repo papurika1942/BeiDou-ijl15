@@ -89,6 +89,8 @@ namespace CombatDamage {
 bool Install(bool enableProbe = true, int probeBudget = 40, int siteMask = 1,
              int critMode = 0, int shadowMelee = 0, int mesoFinal = 0,
              int shadowBcast = 1, int mesoAttack = 0, int assassinNative = 1,
-             int mesoAttackCd = 50, int critFix = 1, int assassinCharge = 0);
+             int mesoAttackCd = 50, int critFix = 1, int assassinCharge = 0,
+             int assassinChargeProbe = 0, int assassinPreProbe = 0,
+             int assassinPreBypass = 0);
 
 } // namespace CombatDamage
