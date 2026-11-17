@@ -2,13 +2,19 @@
 // R48: tier39 needs the R39 byte-for-byte status-bar caves. Keep the R41
 // configuration-driven caves behind the same compile-time gate as the UI keys.
 #include "fusion_tier.h"
+// R49: the cave/quickslot rewrite is staged independently from the rest of the
+// DLL tier, so A5 and the R41 status-bar cave can be A/B-tested separately.
+// Defaults to FUSION_TIER, so every existing build is unchanged.
+#ifndef FUSION_CAVE_TIER
+#define FUSION_CAVE_TIER FUSION_TIER
+#endif
 // R41 baseline merge: the three status-bar caves now honour [statusbar].
 // Defaults reproduce the previous hard-coded behaviour exactly:
 //   nStatusBarX = -1     -> keep whatever x the client passed (ebx / 0 / edi)
 //   nStatusBarMove* = 1  -> move the bar by nStatusBarY
 //   nStatusBarChatX/BgX = 0 -> no extra offset
 int nStatusBarY = 0;
-#if FUSION_TIER >= 41
+#if FUSION_CAVE_TIER >= 41
 int nStatusBarX = -1;
 int nStatusBarMoveItems = 1;
 int nStatusBarMoveFrame = 1;
@@ -19,7 +25,7 @@ int nStatusBarBgX = 0;
 int nStatusBarNativeY = 0x16;
 #endif
 
-#if FUSION_TIER >= 41
+#if FUSION_CAVE_TIER >= 41
 __declspec(naked) void AdjustStatusBar() {
 	__asm {
 		mov  eax, nStatusBarY
