@@ -338,6 +338,70 @@ extern "C" __declspec(naked) void CombatCritScaleCave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R51 A6: fixed "charge" multiplier for 4221001, to test the time=0 theory.
+//
+// Telemetry from the owner (a5only build), four rows of one Assassinate:
+//   j=0/3 cd=250 in=32426 out=81066   -> CRITFRAME in=105386 base8=130
+//   j=1/3 cd=250 in=34289 out=85724   -> CRITFRAME in=111441 base8=130
+//   j=2/3 cd=250 in=37291 out=93229   -> CRITFRAME in=121198 base8=130
+//   j=0/1 cd=250 in=34627 out=86569   -> CRITFRAME in=86569  base8=1
+// Every row's A5 crit is exactly x2.50 (clean). The final blow loses the
+// FOLLOW-UP x1.30: after the crit, 0x7901C1..0x7901DA does
+//   mov eax,[ebx+0xec]; mov [ebp-8],eax; fild [ebp-8]; fmul [ebp-0x20];
+//   fmul [0xaf14f0]  (x0.01)
+// so [ebp-8]=130 => x1.30, but the final blow (a separate PDamage call,
+// n=1) reads [ebx+0xec]=1 => x1.00. Per the owner, this build zeroed WZ
+// `time`, so the native charge accumulator is dead; that field is now
+// meaningless and reads 1 on the final blow.
+//
+// A6 hooks the 6-byte `mov eax,[ebx+0xec]` at 0x7901C1 (all four rows pass
+// here) and, for 4221001 only, substitutes a fixed value (config
+// `assassinCharge`, default 130 => x1.30). 0 = keep native behaviour.
+// ---------------------------------------------------------------------------
+int g_assassinCharge = 0;
+volatile int g_assassinChargeRet = -1;
+
+extern "C" int CombatAssassinChargeForced(void* frame, int native) {
+    if (g_assassinCharge <= 0) {
+        return -1;   // off: caller re-emits `mov eax,[ebx+0xec]`
+    }
+    const char* f = static_cast<const char*>(frame);
+    if (*reinterpret_cast<const int*>(f - 0x28) != 0x00406849) {
+        return -1;   // only 4221001
+    }
+    if (g_probeEnabled != 0) {
+        static volatile long s_logged = 0;
+        if (InterlockedIncrement(&s_logged) <= 8) {
+            char line[160];
+            wsprintfA(line, "[combat] A6/charge skill=4221001 native=%d forced=%d\r\n",
+                      native, g_assassinCharge);
+            OutputDebugStringA(line);
+        }
+    }
+    return g_assassinCharge;
+}
+
+extern "C" __declspec(naked) void CombatAssassinChargeCave(void) {
+    __asm {
+        pushad
+        mov  edx, dword ptr [ebx + 0xec]   ; the value the original insn would load
+        push edx                           ; arg2: native
+        push ebp                           ; arg1: frame
+        call CombatAssassinChargeForced
+        add  esp, 8
+        mov  g_assassinChargeRet, eax
+        popad
+        mov  eax, g_assassinChargeRet
+        cmp  eax, -1
+        jne  use_forced
+        mov  eax, dword ptr [ebx + 0xec]   ; re-emit the replaced 6 bytes
+    use_forced:
+        mov  edx, 0x007901C7               ; resume right after them
+        jmp  edx
+    }
+}
+
 extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp);
 extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp) {
     if (!IsDamageCopyRow(frameEbp)) {
@@ -1204,7 +1268,7 @@ static bool PatchImm32(DWORD va, unsigned int expect, unsigned int value, const 
 
 bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int shadowMelee,
              int mesoFinal, int shadowBcast, int mesoAttack, int assassinNative, int mesoAttackCd,
-             int critFix) {
+             int critFix, int assassinCharge) {
     g_probeEnabled = enableProbe ? 1 : 0;
     // Negative budget switches on "print every row" (raw damage distribution).
     g_probeAll = (probeBudget < 0) ? 1 : 0;
@@ -1219,6 +1283,7 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     g_mesoAtkCd = mesoAttackCd;
     g_assassinNative = (assassinNative != 0) ? 1 : 0;
     g_critFix = (critFix != 0) ? 1 : 0;
+    g_assassinCharge = assassinCharge;   // R51 A6: >0 = fixed [ebp-8] (e.g. 130 => x1.30); 0 = off
     g_critMode = (critMode == 1) ? 1 : ((critMode == 2 || critMode == 3) ? 2 : 0);
     if (siteMask <= 0) {
         siteMask = 1;
@@ -1229,8 +1294,9 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     {
         char cfg[256];
         wsprintfA(cfg,
-                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d\r\n",
-                  critMode, g_critMode, g_assassinOpen, g_assassinNative, g_critFix, siteMask,
+                  "[combat] config crit=%d(mode=%d assassin=%d asnNat=%d fix=%d charge=%d) sites=%d shadow=%d bcast=%d meso=%d mesoAtk=%d(cd=%d) probe=%d\r\n",
+                  critMode, g_critMode, g_assassinOpen, g_assassinNative, g_critFix,
+                  g_assassinCharge, siteMask,
                   g_shadowMelee, g_shadowBcast, g_mesoFinal, g_mesoAttack, g_mesoAtkCd,
                   g_probeEnabled);
         OutputDebugStringA(cfg);
@@ -1289,6 +1355,15 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
             // total. Also the CRITHIT probe: every successful crit passes here.
             armed = PatchSite(reinterpret_cast<void*>(&CombatCritScaleCave),
                               0x007901A9, "A5/crit-scale", 6) || armed;
+        }
+#endif
+#if FUSION_CHARGE
+        // R51 A6: substitute a fixed charge multiplier for 4221001 at
+        // 0x7901C1 (`mov eax,[ebx+0xec]`, 6B, all four rows pass here).
+        // Only installed when `assassinCharge` > 0; default 0 = untouched.
+        if (g_assassinOpen && g_assassinCharge > 0) {
+            armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeCave),
+                              0x007901C1, "A6/assassin-charge", 6) || armed;
         }
 #endif
         if (g_shadowMelee) {
