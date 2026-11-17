@@ -456,6 +456,69 @@ extern "C" __declspec(naked) void CombatAssassinChargeFinalCave(void) {
     }
 }
 
+// ===========================================================================
+// R65 A15 - 4221001 charge-block guard.
+//
+// Round six nailed the CODE5 trigger. The first row's damage block calls
+// 0x416563(obj+0x1F8, [obj+0x200]) -- the obfuscated-int decoder documented in
+// R20. Its second argument is an INTEGRITY CHECK value: after decoding it does
+// `cmp eax,[ebp+0xc]` and, on mismatch, calls 0xa60bb7, which is a C++ throw
+// (copies a 32-byte throw template from 0xB41250, then `call [0xAF0130]`).
+// Nothing up the stack catches it, so the client goes down.
+//
+// The same call either passes or throws depending on [obj+0x200]:
+//   q=12 = -2123955327 -> check passes -> four rows, x5 charge (base8=5)
+//   q=12 = 0           -> check fails  -> throw -> CODE5, not even q=13
+// [obj+0x200]==0 means the pair at obj+0x1F8 was never initialised in that
+// session (bare, never-hidden state), so it cannot be a valid encoding either.
+//
+// A15 short-circuits the charge block when that value is missing: it applies
+// the configured multiplier directly and resumes at 0x790312, past the native
+// fild/fmul/fstp, so 0x416563 is never reached. With the value present the
+// block runs unchanged and the native charge (up to x5) is preserved.
+//
+// Window: 0x790298 mov eax,[ebp+0x10] (3) + push [eax+0x200] (6) +
+//         lea ebx,[eax+0x1f8] (6) = 15 bytes, resume 0x7902A7 (`push ebx`).
+// ===========================================================================
+int g_assassinGuard = 0;
+
+extern "C" __declspec(naked) void CombatAssassinGuardCave(void) {
+    __asm {
+        mov  eax, dword ptr [ebp + 0x10]
+        mov  ecx, dword ptr [eax + 0x200]
+        test ecx, ecx
+        je   guard_skip
+        ; Check value present: re-emit the three replaced instructions.
+        push ecx                           ; re-emit 0x79029B
+        lea  ebx, [eax + 0x1f8]            ; re-emit 0x7902A1
+        mov  eax, 0x007902A7               ; `push ebx`, then call 0x416563
+        jmp  eax
+    guard_skip:
+        ; Missing check value: 0x416563 would throw. Apply the multiplier with
+        ; the same arithmetic A7 uses, then jump past fild/fmul/fstp.
+        ; 0 and -1 both mean "no usable WZ time here" -> x1.00.
+        mov  eax, g_assassinCharge
+        test eax, eax
+        jg   guard_have_pct
+        mov  eax, 100
+    guard_have_pct:
+        mov  g_assassinChargePct, eax
+        fild dword ptr [g_assassinChargePct]
+        fmul qword ptr ds:[0x00AF14F0]
+        fmul qword ptr [ebp - 0x20]
+        fstp qword ptr [ebp - 0x20]
+        pushad
+        mov  eax, g_assassinChargePct
+        cdq
+        mov  ecx, 100
+        idiv ecx
+        mov  dword ptr [ebp - 8], eax
+        popad
+        mov  eax, 0x00790312
+        jmp  eax
+    }
+}
+
 extern "C" int CombatAssassinChargeForced(void* frame, int native) {
     if (g_assassinCharge <= 0) {
         return -1;   // off: caller re-emits `mov eax,[ebx+0xec]`
@@ -2172,7 +2235,8 @@ static bool PatchImm32(DWORD va, unsigned int expect, unsigned int value, const 
 bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int shadowMelee,
              int mesoFinal, int shadowBcast, int mesoAttack, int assassinNative, int mesoAttackCd,
              int critFix, int assassinCharge, int assassinChargeProbe, int assassinPreProbe,
-             int assassinPreBypass, int assassinBonus, int skillBufProbe) {
+             int assassinPreBypass, int assassinBonus, int skillBufProbe,
+             int assassinGuard) {
     g_probeEnabled = enableProbe ? 1 : 0;
     // Negative budget switches on "print every row" (raw damage distribution).
     g_probeAll = (probeBudget < 0) ? 1 : 0;
@@ -2189,6 +2253,7 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
     g_critFix = (critFix != 0) ? 1 : 0;
     g_assassinCharge = assassinCharge;   // R51 A6: >0 = fixed [ebp-8] (e.g. 130 => x1.30); 0 = off
     g_assassinBonus = assassinBonus;     // R56 A11: >0 = fill the skipped 130% block (130 => x1.30)
+    g_assassinGuard = assassinGuard;     // R65 A15: 1 = skip the charge block when [obj+0x200]==0
     g_skillBufProbe = (skillBufProbe == 1) ? 1 : 0;   // R58 A13: buff-query observer
     g_chargeProbe = (assassinChargeProbe == 1) ? 1 : 0;   // R55 A8 sampler
     g_preProbe = (assassinPreProbe == 1) ? 1 : 0;         // R55 A9 observer
@@ -2278,6 +2343,14 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
             armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeFinalCave),
                               0x00790306, "A7/assassin-charge-final", 12) || armed;
         }
+        // R65 A15: the block head throws when [obj+0x200] (the integrity check
+        // value 0x416563 compares against) is 0. Skip the whole charge block in
+        // that case instead of letting 0xA60BB7 throw. Independent of A7: when
+        // the value IS present the native path runs exactly as before.
+        if (g_assassinGuard != 0) {
+            armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinGuardCave),
+                              0x00790298, "A15/assassin-block-guard", 15) || armed;
+        }
         // R56 A11: observe the WZ 130% block, optionally fill it for the
         // finisher row that skips it. Pure observer when assassinBonus == 0.
         if (g_assassinBonus != 0 || g_chargeProbe) {
@@ -2340,8 +2413,11 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                               0x00969483, "A9e/Q9-cast-entered", 6) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ10Cave),
                               0x00950921, "A9e/Q10-attack-build", 5) || armed;
-            armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ11Cave),
-                              0x00790298, "A9e/Q11-assassin-block-head", 9) || armed;
+            // A15 owns 0x790298 when armed (15B window), so Q11 cannot share it.
+            if (g_assassinGuard == 0) {
+                armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ11Cave),
+                                  0x00790298, "A9e/Q11-assassin-block-head", 9) || armed;
+            }
             armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ13Cave),
                               0x007902AD, "A9e/Q13-hash-lookup-ret", 6) || armed;
             armed = PatchSite(reinterpret_cast<void*>(&CombatPrePathQ14Cave),

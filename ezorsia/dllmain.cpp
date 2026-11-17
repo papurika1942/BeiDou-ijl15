@@ -122,6 +122,11 @@ static int g_assassinCharge = 0;
 static int g_assassinChargeProbe = 0;
 static int g_assassinPreProbe = 0;
 static int g_assassinPreBypass = 0;
+// [optional] assassinGuard (R65 A15): 1 = when [obj+0x200] (the integrity
+// check value 0x416563 compares against) is 0, skip the whole 4221001 charge
+// block instead of letting 0xA60BB7 throw (that throw is the CODE5 crash).
+// 0 = untouched. The native path is preserved whenever the value is present.
+static int g_assassinGuard = 0;
 // [optional] assassinBonus (R56 A11): 0 = observe only. >0 = for 4221001 rows
 // whose [ebp-8] is still the charge value (the finisher, which skips the WZ
 // 130% block at 0x790362), multiply the damage by assassinBonus/100 so the
@@ -271,6 +276,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinChargeProbe = reader.GetInteger("optional", "assassinChargeProbe", 0);
 			g_assassinPreProbe = reader.GetInteger("optional", "assassinPreProbe", 0);
 			g_assassinPreBypass = reader.GetInteger("optional", "assassinPreBypass", 0);
+			g_assassinGuard = reader.GetInteger("optional", "assassinGuard", 0);
 			g_assassinBonus = reader.GetInteger("optional", "assassinBonus", 0);
 			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
@@ -315,7 +321,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSaveGlobal(true);
 		HookHpMpAlertRecv(true);
 		if (g_damageInject != 0) {
-			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe)) {
+			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe, g_assassinGuard)) {
 				std::cout << "[combat] damage cave install FAILED" << std::endl;
 			}
 		} else {

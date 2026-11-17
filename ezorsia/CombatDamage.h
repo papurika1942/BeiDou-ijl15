@@ -92,6 +92,6 @@ bool Install(bool enableProbe = true, int probeBudget = 40, int siteMask = 1,
              int mesoAttackCd = 50, int critFix = 1, int assassinCharge = 0,
              int assassinChargeProbe = 0, int assassinPreProbe = 0,
              int assassinPreBypass = 0, int assassinBonus = 0,
-             int skillBufProbe = 0);
+             int skillBufProbe = 0, int assassinGuard = 0);
 
 } // namespace CombatDamage
