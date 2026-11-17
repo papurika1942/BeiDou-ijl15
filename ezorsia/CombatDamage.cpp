@@ -362,6 +362,60 @@ extern "C" __declspec(naked) void CombatCritScaleCave(void) {
 int g_assassinCharge = 0;
 volatile int g_assassinChargeRet = -1;
 
+// R52 A7: owner telemetry disproved A6 (0x7901C1). charge=130 AND charge=200
+// both left the finisher's CRITFRAME base8=1, and time=12 changed nothing.
+// The FINAL writer of [ebp-8] for the finisher is 0x790306, inside the
+// 4221001-only block entered at 0x79028F:
+//   0x7902E9 call clock; sub start; /1000 => seconds
+//   0x7902F9 cmp eax,WZtime; 0x790303 idiv 3; 0x790305 inc eax
+//   0x790306 mov [ebp-8],eax ; fild [ebp-8]; fmul [ebp-0x20]; fstp
+// With time=0 (this build) the native multiplier is 0/3+1 = 1 (x1.00).
+// The first three rows take the fldz branch at 0x7902B1 and SKIP 0x790306,
+// which is why they keep base8=130 -- so patching 0x790306 hits ONLY the
+// finisher, exactly the row we need to fix.
+//
+// IMPORTANT: unlike 0x7901D4 (which has `fmul [0xAF14F0]` = x0.01), this
+// block has NO x0.01: the integer is a DIRECT multiplier. Writing 130 here
+// would mean x130, not x1.30. A7 therefore replaces the whole
+// mov/fild/fmul/fstp (0x790306..0x790311, 12B) with a direct double multiply
+// by g_assassinCharge/100, then resumes at 0x790312.
+double g_assassinChargeFactor = 0.0;      // 0 = off
+volatile int g_assassinChargeFinalNative = -1;
+
+extern "C" int CombatAssassinChargeFinalLog(int native) {
+    if (g_probeEnabled != 0) {
+        static volatile long s_loggedFinal = 0;
+        if (InterlockedIncrement(&s_loggedFinal) <= 8) {
+            char line[176];
+            wsprintfA(line, "[combat] A7/final-charge native=%d forced=%d\r\n",
+                      native, g_assassinCharge);
+            OutputDebugStringA(line);
+        }
+    }
+    return 0;
+}
+
+extern "C" __declspec(naked) void CombatAssassinChargeFinalCave(void) {
+    __asm {
+        mov  g_assassinChargeFinalNative, eax   ; native = min(sec,WZtime)/3+1
+        pushad
+        push eax
+        call CombatAssassinChargeFinalLog
+        add  esp, 4
+        popad
+        ; On entry the x87 stack is empty (the fldz path jumps past here).
+        ; Replace 0x79030C fmul + 0x79030F fstp: damage *= factor.
+        fld  qword ptr [g_assassinChargeFactor]
+        fmul qword ptr [ebp - 0x20]
+        fstp qword ptr [ebp - 0x20]
+        ; Make CRITFRAME base8 print the forced percentage (readability only).
+        mov  eax, g_assassinCharge
+        mov  dword ptr [ebp - 8], eax
+        mov  edx, 0x00790312
+        jmp  edx
+    }
+}
+
 extern "C" int CombatAssassinChargeForced(void* frame, int native) {
     if (g_assassinCharge <= 0) {
         return -1;   // off: caller re-emits `mov eax,[ebx+0xec]`
@@ -1358,12 +1412,16 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
         }
 #endif
 #if FUSION_CHARGE
-        // R51 A6: substitute a fixed charge multiplier for 4221001 at
-        // 0x7901C1 (`mov eax,[ebx+0xec]`, 6B, all four rows pass here).
-        // Only installed when `assassinCharge` > 0; default 0 = untouched.
+        // R52 A7: A6 at 0x7901C1 was DISPROVED by owner telemetry (charge
+        // 130/200 both => finisher base8=1). The real final writer for the
+        // 4221001 finisher is 0x790306 (12B mov/fild/fmul/fstp block). Replace
+        // it with a direct double multiply (g_assassinCharge/100). Only the
+        // finisher reaches 0x790306; the first three rows take fldz at 0x7902B1.
+        // Installed only when `assassinCharge` > 0; default 0 = untouched.
         if (g_assassinOpen && g_assassinCharge > 0) {
-            armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeCave),
-                              0x007901C1, "A6/assassin-charge", 6) || armed;
+            g_assassinChargeFactor = static_cast<double>(g_assassinCharge) / 100.0;
+            armed = PatchSite(reinterpret_cast<void*>(&CombatAssassinChargeFinalCave),
+                              0x00790306, "A7/assassin-charge-final", 12) || armed;
         }
 #endif
         if (g_shadowMelee) {
