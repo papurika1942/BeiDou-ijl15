@@ -385,10 +385,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
 		SetRushNoRush(g_assassinNoRush);
-		// R96: four-point probe on the multi-row attack builder. Always installed
-		// (observation only); assassinNoLunge=1 additionally skips the 4221001
-		// per-row X accumulation. assassinLungeProbe is kept for config compat.
-		AssassinLunge::Install(g_assassinNoLunge != 0);
+		// R97: hardware write breakpoints on the player object's two coordinate
+		// pairs, armed from the R72-proven packet-builder site. Observation only:
+		// the handler reports the faulting EIP and never writes game memory.
+		AssassinLunge::Install();
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);

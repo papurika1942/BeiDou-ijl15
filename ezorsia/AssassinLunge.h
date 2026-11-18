@@ -1,179 +1,215 @@
 #pragma once
-// R96 - why did R95's cave never fire?  Four-point probe on the local attack
-// builder, all observation-only (pushad/pushfd, nothing is logically changed
-// unless assassinNoLunge=1).
+// R97 - stop guessing which code path "should" run. Ask the CPU instead.
 //
-// R95 stole 7 bytes at 0x00981112 and the install reported armed, yet a live
-// cast produced zero [lunge] rows and the dash stayed.  Two explanations:
-//   (a) the cave is never reached  -> 0x00981112 is not on the live path
-//   (b) the cave is reached but the log was muted by a config switch we cannot
-//       see from here
-// This build removes (b) entirely: every hook below logs unconditionally, the
-// only limiter is a per-site counter.  If A fires but B does not, the function
-// ran and never reached the per-row loop; if A does not fire either, the whole
-// builder is off the path and the R95 target is dead.
+// R96 result (live): A/B/C stayed at zero while D fired 60/60, so the multi-row
+// damage builder at 0x00980C90 is simply NOT on the assassinate path. That also
+// explains R95: the cave was fine, the target was dead. The R95/R96 line is
+// closed.
 //
-// Sites (all inside BeiDou.exe, no ASLR, base 0x00400000):
-//   A 0x00980CA5  5B  call 0x00987257      entry of the attack-record builder
-//                                          (func 0x00980C90, `ret 0x1c`)
-//   B 0x009810FE  5B  cmp eax,0x406849     per-row loop head, eax = skill id
-//   C 0x00981112  7B  add eax,0xF0 / add edi,eax
-//                                          the 4221001-only X accumulation
-//   D 0x009CB9A2  6B  lea ecx,[edi+0x1AC]  move-packet builder (R72 site), so
-//                                          we can see whether the cast even
-//                                          reached the packet layer
+// What we still know for certain (R82, measured by the server owner):
+//   dash distance == |4221001/level/lt.x|, 1:1, and the client sends a move
+//   packet whose endpoint is already the post-dash position (R75/R76/R85).
+// So the local coordinate is rewritten somewhere BEFORE the packet is built.
+// R68..R85 only ever looked at the packet and the enqueue queue, i.e. AFTER the
+// write. Nobody has watched the write itself.
 //
-// Skill ids decoded from the surrounding switch (plain decimal in the binary):
-//   1221009 / 4211004 / 4211006 / 4221001 / 5101003 / 5121007 / 5201002 /
-//   14111006 / 15111004 / 15111006
-// i.e. this builder is the generic "multi-row skill" geometry path, which is
-// why assassinate was expected to pass through it.
+// This build does exactly that, with hardware write breakpoints:
+//   * hook the packet builder 0x009CB9A2 (R72-proven site) to get `edi` = the
+//     player object,
+//   * on the first hit, load Dr0 = this+0x60 and Dr1 = this+0x1E4 as 4-byte
+//     write breakpoints on EVERY thread of this process (debug registers are
+//     per-thread, and we do not know which thread rewrites the position),
+//   * a vectored exception handler reports the faulting EIP for the first 40
+//     writes, then disarms on all threads.
 //
-// Safety: every site is byte-verified before patching; a mismatch is reported
-// and left untouched. Nothing outside these four instructions is modified.
+// The EIP is the answer we have been missing: the store that actually writes the
+// new position, one step *downstream* of whatever read lt.x. From there we walk
+// upwards to the reader.
+//
+// Two watched fields because the object has two coordinate pairs:
+//   this+0x60 / +0x78   - written by the packet builder at 0x9CBAB1/0x9CBB05
+//                         (R72: [esi+0x40]/[esi+0x58] with esi = this+0x20)
+//   this+0x1E4 / +0x1E8 - the "confirmed landing point" from R74
+//
+// Safety: the packet builder is replayed byte for byte; the handler only reads
+// and clears Dr6; every breakpoint is removed after 40 faults, on all threads.
+// No game memory is ever written.
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include "Memory.h"
 
 namespace AssassinLunge {
-
-static const DWORD kEnterAddr = 0x00980CA5;
-static const int   kEnterLen = 5;
-static const DWORD kEnterBack = 0x00980CAA;
-
-static const DWORD kLoopAddr = 0x009810FE;
-static const int   kLoopLen = 5;
-static const DWORD kLoopBack = 0x00981103;
-
-static const DWORD kRowAddr = 0x00981112;
-static const int   kRowLen = 7;
-static const DWORD kRowBack = 0x00981156;
 
 static const DWORD kSendAddr = 0x009CB9A2;
 static const int   kSendLen = 6;
 static const DWORD kSendBack = 0x009CB9A8;
 
-static volatile LONG g_noLunge = 0;
-static volatile LONG g_cEnter = 0;
-static volatile LONG g_cLoop = 0;
-static volatile LONG g_cRow = 0;
-static volatile LONG g_cSend = 0;
+static volatile LONG g_sendHits = 0;
+static volatile LONG g_drHits = 0;
+static volatile LONG g_drSet = 0;
+static volatile LONG g_disarmed = 0;
+static DWORD g_watch0 = 0;
+static DWORD g_watch1 = 0;
 
 static void Emit(const char* s) { OutputDebugStringA(s); }
 
-// Read through a function call, never through an absolute address written into
-// inline asm: this DLL carries ASLR (DllCharacteristics 0x0140) and MSVC does
-// not emit a relocation for an imm32 inside __asm, so `cmp [0x1005289C],0`
-// would read garbage whenever the DLL is not loaded at its preferred base.
-int IsNoLunge() { return g_noLunge ? 1 : 0; }
+// Dr7 for two 4-byte write breakpoints:
+//   L0=1 (b0), RW0=01 (b16), LEN0=11 (b18)
+//   L1=1 (b2), RW1=01 (b20), LEN1=11 (b22)
+static const DWORD kDr7TwoWrite4 = 0x00000001u | 0x00000004u | 0x00010000u |
+                                   0x000C0000u | 0x00100000u | 0x00C00000u;
 
-void LogEnter(int rows, unsigned int first) {
-    const LONG n = InterlockedIncrement(&g_cEnter);
-    if (n > 60) return;
-    char line[160];
-    wsprintfA(line, "[lunge] A enter rows=%d first=%08X n=%d\r\n", rows, first, (int)n);
-    Emit(line);
+static LONG WINAPI DrVeh(PEXCEPTION_POINTERS p) {
+    if (p->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP)
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    CONTEXT* c = p->ContextRecord;
+    // Only claim faults caused by our own two slots; anything else stays with
+    // the default handler so we never swallow a genuine single-step.
+    if ((c->Dr6 & 0x5) == 0) return EXCEPTION_CONTINUE_SEARCH;
+
+    const DWORD eip = (DWORD)(DWORD_PTR)p->ExceptionRecord->ExceptionAddress;
+    const DWORD dr6 = c->Dr6;
+    const LONG n = InterlockedIncrement(&g_drHits);
+    if (n <= 40) {
+        const char* which = (dr6 & 0x1) ? "+60" : ((dr6 & 0x4) ? "+1E4" : "?");
+        char line[192];
+        wsprintfA(line, "[dr] hit #%d eip=%08X dr6=%08X slot=%s\r\n", (int)n, eip, dr6, which);
+        Emit(line);
+    }
+    c->Dr6 = 0;
+    if (n == 40) {
+        InterlockedExchange(&g_disarmed, 1);
+        c->Dr0 = c->Dr1 = c->Dr2 = c->Dr3 = 0;
+        c->Dr7 = 0;
+        Emit("[dr] 40 faults, disarming current thread (others cleared on next send)\r\n");
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-void LogLoop(unsigned int row, unsigned int id) {
-    const LONG n = InterlockedIncrement(&g_cLoop);
-    if (n > 240) return;
-    char line[160];
-    wsprintfA(line, "[lunge] B loop row=%u id=%08X%s n=%d\r\n",
-              row, id, (id == 0x406849u ? " <<4221001" : ""), (int)n);
-    Emit(line);
+static void ArmOne(HANDLE h) {
+    CONTEXT c;
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    if (!GetThreadContext(h, &c)) return;
+    c.Dr0 = g_watch0;
+    c.Dr1 = g_watch1;
+    c.Dr7 = kDr7TwoWrite4;
+    SetThreadContext(h, &c);
 }
 
-void LogRow(unsigned int row, int edi, int delta) {
-    const LONG n = InterlockedIncrement(&g_cRow);
-    if (n > 240) return;
-    char line[160];
-    wsprintfA(line, "[lunge] C row=%u edi=%d delta=%d noLunge=%d n=%d\r\n",
-              row, edi, delta, (int)g_noLunge, (int)n);
-    Emit(line);
+static void ClearOne(HANDLE h) {
+    CONTEXT c;
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    if (!GetThreadContext(h, &c)) return;
+    c.Dr0 = c.Dr1 = c.Dr2 = c.Dr3 = 0;
+    c.Dr7 = 0;
+    c.Dr6 = 0;
+    SetThreadContext(h, &c);
 }
 
-void LogSend() {
-    const LONG n = InterlockedIncrement(&g_cSend);
-    if (n > 60) return;
-    char line[128];
-    wsprintfA(line, "[lunge] D send n=%d\r\n", (int)n);
-    Emit(line);
+// Walks every thread of this process except the caller.
+static int AllThreads(bool arm, int* seen) {
+    int touched = 0, total = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    THREADENTRY32 te;
+    te.dwSize = sizeof(te);
+    const DWORD pid = GetCurrentProcessId();
+    const DWORD me = GetCurrentThreadId();
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.th32OwnerProcessID != pid) continue;
+            if (te.th32ThreadID == me) continue;
+            ++total;
+            HANDLE h = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT |
+                                      THREAD_SUSPEND_RESUME,
+                                  FALSE, te.th32ThreadID);
+            if (!h) continue;
+            if (SuspendThread(h) != (DWORD)-1) {
+                if (arm) ArmOne(h);
+                else ClearOne(h);
+                ResumeThread(h);
+                ++touched;
+            }
+            CloseHandle(h);
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    if (seen) *seen = total;
+    return touched;
 }
 
-// ---- A: builder entry -------------------------------------------------------
-static __declspec(naked) void EnterCave(void) {
-    __asm {
-        mov     eax, 00987257h
-        call    eax                   // replay `call 0x00987257` (eax = its result)
-        pushad
-        pushfd
-        mov     ecx, dword ptr [ebp + 8]      // row count
-        mov     edx, dword ptr [ebp + 0Ch]    // source object
-        mov     edx, dword ptr [edx]          // first dword = skill id (raw)
-        push    edx
-        push    ecx
-        call    LogEnter
-        add     esp, 8
-        popfd
-        popad
-        push    00980CAAh
-        ret
+static void ArmDr(DWORD thisPtr) {
+    if (InterlockedExchange(&g_drSet, 1) != 0) return;
+    g_watch0 = thisPtr + 0x60;
+    g_watch1 = thisPtr + 0x1E4;
+
+    __try {
+        CONTEXT c;
+        c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (!GetThreadContext(GetCurrentThread(), &c)) {
+            Emit("[dr] GetThreadContext(self) FAILED\r\n");
+            return;
+        }
+        c.Dr0 = g_watch0;
+        c.Dr1 = g_watch1;
+        c.Dr7 = kDr7TwoWrite4;
+        const BOOL ok = SetThreadContext(GetCurrentThread(), &c);
+
+        int total = 0;
+        const int touched = AllThreads(true, &total);
+
+        char line[224];
+        wsprintfA(line,
+                  "[dr] armed self=%d others=%d/%d watch %08X(w4) %08X(w4) this=%08X tid=%u\r\n",
+                  ok ? 1 : 0, touched, total, g_watch0, g_watch1, thisPtr,
+                  (unsigned)GetCurrentThreadId());
+        Emit(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Emit("[dr] arm raised an exception\r\n");
     }
 }
 
-// ---- B: per-row loop head ---------------------------------------------------
-static __declspec(naked) void LoopCave(void) {
-    __asm {
-        pushad
-        pushfd
-        mov     ecx, dword ptr [ebp + 14h]    // damage row index
-        push    ecx
-        push    eax                           // skill id loaded at 0x009810FB
-        call    LogLoop
-        add     esp, 8
-        popfd
-        popad
-        cmp     eax, 406849h                  // replay the stolen cmp
-        push    00981103h
-        ret
+void OnSend(DWORD thisPtr) {
+    const LONG n = InterlockedIncrement(&g_sendHits);
+    __try {
+        if (n <= 8) {
+            char line[224];
+            wsprintfA(line,
+                      "[dr] send n=%d this=%08X +60=%08X +78=%08X +1E4=%08X +1E8=%08X tid=%u\r\n",
+                      (int)n, thisPtr,
+                      *(volatile DWORD*)(thisPtr + 0x60),
+                      *(volatile DWORD*)(thisPtr + 0x78),
+                      *(volatile DWORD*)(thisPtr + 0x1E4),
+                      *(volatile DWORD*)(thisPtr + 0x1E8),
+                      (unsigned)GetCurrentThreadId());
+            Emit(line);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+
+    if (n <= 3 && IsBadReadPtr((const void*)(thisPtr + 0x1E4), 8) == FALSE) {
+        ArmDr(thisPtr);
+    }
+    // Threads may appear after the first send; keep covering them until the
+    // first fault arrives, and make sure a disarm reaches every thread too.
+    if (g_disarmed && (n % 16) == 0) {
+        AllThreads(false, NULL);
+    } else if (n <= 6 && g_drSet) {
+        AllThreads(true, NULL);
     }
 }
 
-// ---- C: the 4221001-only X accumulation -------------------------------------
-static __declspec(naked) void RowCave(void) {
-    __asm {
-        pushad
-        pushfd
-        mov     ecx, dword ptr [ebp + 14h]
-        push    ecx
-        push    edi
-        push    eax
-        call    LogRow
-        add     esp, 12
-        popfd
-        popad
-
-        push    eax                     // save delta across the call
-        call    IsNoLunge               // eax = 0/1, no absolute address in asm
-        test    eax, eax
-        pop     eax                     // restores eax, does not touch flags
-        jne     skipAdd
-        add     eax, 0F0h               // +240 -> i==1 ? 240 : 80
-        add     edi, eax
-    skipAdd:
-        push    00981156h
-        ret
-    }
-}
-
-// ---- D: move-packet builder -------------------------------------------------
+// 0x009CB9A2  8D 8F AC 01 00 00 = lea ecx,[edi+0x1AC]   (edi = player object)
 static __declspec(naked) void SendCave(void) {
     __asm {
-        lea     ecx, [edi + 1ACh]             // replay
+        lea     ecx, [edi + 1ACh]
         pushad
         pushfd
-        call    LogSend
+        push    edi
+        call    OnSend
+        add     esp, 4
         popfd
         popad
         push    009CB9A8h
@@ -181,23 +217,13 @@ static __declspec(naked) void SendCave(void) {
     }
 }
 
-// Verifies `len` bytes at `addr`, then E9-hooks it. Returns 1 on success.
 static int HookOne(DWORD addr, int len, const unsigned char* expect, void* cave,
-                   char* report, int cap) {
+                   char* report) {
     const unsigned char* p = reinterpret_cast<const unsigned char*>(addr);
     for (int i = 0; i < len; ++i) {
         if (p[i] != expect[i]) {
-            wsprintfA(report, "  site %08X MISMATCH got=", addr);
-            int off = lstrlenA(report);
-            for (int k = 0; k < len && off < cap - 4; ++k) {
-                char hx[4];
-                wsprintfA(hx, "%02X ", p[k]);
-                report[off++] = hx[0];
-                report[off++] = hx[1];
-                report[off++] = ' ';
-            }
-            report[off] = 0;
-            lstrcatA(report, "\r\n");
+            wsprintfA(report, "  site %08X MISMATCH\r\n", addr);
+            Emit(report);
             return 0;
         }
     }
@@ -205,31 +231,28 @@ static int HookOne(DWORD addr, int len, const unsigned char* expect, void* cave,
     const unsigned char first = *reinterpret_cast<const unsigned char*>(addr);
     wsprintfA(report, "  site %08X %s first=%02X\r\n", addr,
               first == 0xE9 ? "armed" : "FAILED", (unsigned)first);
+    Emit(report);
     return first == 0xE9 ? 1 : 0;
 }
 
-inline void Install(int noLunge) {
-    g_noLunge = noLunge ? 1 : 0;
-
-    static const unsigned char eA[5] = { 0xE8, 0xAD, 0x65, 0x00, 0x00 };
-    static const unsigned char eB[5] = { 0x3D, 0x49, 0x68, 0x40, 0x00 };
-    static const unsigned char eC[7] = { 0x05, 0xF0, 0x00, 0x00, 0x00, 0x03, 0xF8 };
+inline void Install() {
     static const unsigned char eD[6] = { 0x8D, 0x8F, 0xAC, 0x01, 0x00, 0x00 };
-
-    int n = 0;
     char buf[256];
-    wsprintfA(buf, "[lunge] R96 install (build " __DATE__ " " __TIME__ ") noLunge=%d\r\n",
-              (int)g_noLunge);
+
+    wsprintfA(buf, "[dr] R97 install (build " __DATE__ " " __TIME__ ")\r\n");
     Emit(buf);
 
-    n += HookOne(kEnterAddr, kEnterLen, eA, (void*)&EnterCave, buf, 240); Emit(buf);
-    n += HookOne(kLoopAddr, kLoopLen, eB, (void*)&LoopCave, buf, 240); Emit(buf);
-    n += HookOne(kRowAddr, kRowLen, eC, (void*)&RowCave, buf, 240); Emit(buf);
-    n += HookOne(kSendAddr, kSendLen, eD, (void*)&SendCave, buf, 240); Emit(buf);
+    if (!AddVectoredExceptionHandler(1, &DrVeh)) {
+        Emit("[dr] AddVectoredExceptionHandler FAILED\r\n");
+        return;
+    }
+    Emit("[dr] VEH registered (first)\r\n");
+
+    HookOne(kSendAddr, kSendLen, eD, (void*)&SendCave, buf);
 
     char self[MAX_PATH] = { 0 };
     GetModuleFileNameA(NULL, self, MAX_PATH);
-    wsprintfA(buf, "[lunge] R96 done %d/4 armed exe=%s\r\n", n, self);
+    wsprintfA(buf, "[dr] R97 ready exe=%s\r\n", self);
     Emit(buf);
 }
 
