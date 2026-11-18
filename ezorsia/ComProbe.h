@@ -135,6 +135,7 @@ inline void InstallResManHook();
 
 // R93 forward declaration: whole-vtable traffic map (definition further down).
 inline void InstallSlotMapsFor(const char* tag, void* obj);
+static void InstallPathLoggerFor(const char* tag, void* obj);
 
 // Called from the three AutoTypes.h lambdas AFTER the original wrapper ran.
 // pHolder is [ebp+0xc] i.e. the address of the out variable.
@@ -162,14 +163,15 @@ inline void OnCreate(const char* tag, const void* a0, const void* pHolder) {
               *reinterpret_cast<unsigned int*>(0x00BF14E0));
     Emit(line);
 
-    // R91/R92: install as soon as each object exists. ResMan is created first,
-    // so its GetObject slot is redirected before any WZ traffic happens.
-    if (strcmp(tag, "ResMan") == 0) InstallResManHook();
-    if (strcmp(tag, "NameSpace") == 0) InstallGetObjectHook();
+    // R94: the R91/R92 target slots (ResMan[06] / NameSpace[10]) were proved
+    // dead by the R93 traffic map, so their installers are no longer called.
+    // Install the path logger on the slot that IS called (04) before wrapping,
+    // so the counter stub chains into it.
+    InstallPathLoggerFor(tag, obj);
 
-    // R93: after the two Loggers above are in place, wrap EVERY slot of this
-    // object's vtable in a counter stub. The logger therefore becomes the
-    // counter's tail-jump target, so nothing is lost.
+    // R93: after the logger above is in place, wrap EVERY slot of this object's
+    // vtable in a counter stub. The logger therefore becomes the counter's
+    // tail-jump target, so nothing is lost.
     InstallSlotMapsFor(tag, obj);
 }
 
@@ -586,11 +588,15 @@ inline void InstallGetObjectHook() {
 // before. This is a read-only measurement apart from the four-byte slot writes.
 // ============================================================================
 
-enum { kMaxMaps = 3, kMaxSlots = 32 };
+// R94: kMaxMaps grew from 3 to 12 because the property objects discovered at
+// runtime get their own maps (see ProbeOuts). Tag strings for those are built
+// into g_mapTagBuf, so they stay alive for the whole session.
+enum { kMaxMaps = 12, kMaxSlots = 32 };
 
-static const char*    g_mapTag[kMaxMaps]   = { 0, 0, 0 };
-static unsigned int   g_mapVt[kMaxMaps]    = { 0, 0, 0 };
-static int            g_mapN[kMaxMaps]     = { 0, 0, 0 };
+static const char*    g_mapTag[kMaxMaps];
+static char           g_mapTagBuf[kMaxMaps][28];
+static unsigned int   g_mapVt[kMaxMaps];
+static int            g_mapN[kMaxMaps];
 static unsigned int   g_mapOrig[kMaxMaps][kMaxSlots];
 static volatile LONG  g_mapCnt[kMaxMaps][kMaxSlots];
 static unsigned int   g_mapRet[kMaxMaps][kMaxSlots];
@@ -607,10 +613,10 @@ static int            g_stubUsed = 0;
 static void* GenStub(int m, int s) {
     if (!g_stubPage) {
         g_stubPage = reinterpret_cast<unsigned char*>(
-            VirtualAlloc(0, 0x8000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            VirtualAlloc(0, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
         if (!g_stubPage) return 0;
     }
-    if (g_stubUsed > 0x8000 - 128) return 0;
+    if (g_stubUsed > 0x10000 - 128) return 0;
 
     unsigned char* base = g_stubPage + g_stubUsed;
     unsigned char* q = base;
@@ -648,7 +654,169 @@ static void* GenStub(int m, int s) {
     return base;
 }
 
+// ============================================================================
+// R94 - PATH LOGGER on the slot the R93 traffic map proved is the real one
+//
+// R93 result (owner's dbgview.log): ResMan[06] and NameSpace[10] -- the two
+// slots R91/R92 guessed -- have n=0, while
+//   NameSpace[04]  n=1376  a1=0108B900 -> wide "mob/0100100.img"
+//   FileSystem[04] n=1843  a1=0108B906
+// are the ones actually carrying WZ paths. Both entries are the SAME thunk
+// 0x50805EFD (`sub [esp+4],0x1c ; jmp 0x5080289E` -> 0x508070B9, ret 0x1c).
+//
+// So instead of guessing again, put a tail-jump logger on slot 04 of both
+// tables. It records caller + path for every call (deduped), which answers
+// "does the client ever read Skill/422.img, and from where".
+//
+// Stub layout (~26 bytes, registers untouched, stack untouched):
+//   pushad
+//   mov eax,[esp+0x20]      ; return address
+//   mov edx,[esp+0x28]      ; arg1 = path
+//   push edx ; push eax
+//   call PathLog            ; void __cdecl PathLog(unsigned caller, const void* p)
+//   add esp,8
+//   popad
+//   jmp dword ptr [orig]
+// ============================================================================
+
+static void PathLog(unsigned int caller, const void* path);
+
+static void*          g_plLogFn = 0;
+static unsigned int   g_plOrig[8];
+static unsigned int   g_plVt[8];
+static int            g_plUsed = 0;
+
+static void* GenPathStub(unsigned int orig) {
+    if (!g_stubPage) {
+        g_stubPage = reinterpret_cast<unsigned char*>(
+            VirtualAlloc(0, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!g_stubPage) return 0;
+    }
+    if (g_plUsed >= 8) return 0;
+
+    unsigned int* slot = &g_plOrig[g_plUsed++];
+    *slot = orig;
+
+    unsigned char* base = g_stubPage + g_stubUsed;
+    unsigned char* q = base;
+
+    *q++ = 0x60;                                        // pushad
+    *q++ = 0x8B; *q++ = 0x44; *q++ = 0x24; *q++ = 0x20; // mov eax,[esp+0x20]
+    *q++ = 0x8B; *q++ = 0x54; *q++ = 0x24; *q++ = 0x28; // mov edx,[esp+0x28]
+    *q++ = 0x52;                                        // push edx
+    *q++ = 0x50;                                        // push eax
+    *q++ = 0xE8;                                        // call PathLog
+        *reinterpret_cast<unsigned int*>(q) =
+            reinterpret_cast<unsigned int>(&PathLog) - (reinterpret_cast<unsigned int>(q) + 4);
+        q += 4;
+    *q++ = 0x83; *q++ = 0xC4; *q++ = 0x08;              // add esp,8
+    *q++ = 0x61;                                        // popad
+    *q++ = 0xFF; *q++ = 0x25;                           // jmp dword ptr [slot]
+        *reinterpret_cast<unsigned int*>(q) = reinterpret_cast<unsigned int>(slot); q += 4;
+
+    const int len = static_cast<int>(q - base);
+    g_stubUsed += len;
+    FlushInstructionCache(GetCurrentProcess(), base, static_cast<SIZE_T>(len));
+    return base;
+}
+
+// Path de-duplication. The boot scan calls slot 04 a few thousand times, so the
+// first hit per (path, caller) pair is what matters.
+enum { kPlSeen = 2048 };
+static unsigned int g_plKey[kPlSeen];
+static volatile LONG g_plEmit = 0;
+static volatile LONG g_plSkill = 0;
+static volatile LONG g_plTotal = 0;
+
+static bool PlSeen(unsigned int key) {
+    key |= 1u;                                    // 0 is the "empty" marker
+    for (int i = 0; i < kPlSeen; ++i) {
+        const unsigned int idx = (key + static_cast<unsigned int>(i) * 2654435761u) & (kPlSeen - 1);
+        const unsigned int cur = g_plKey[idx];
+        if (cur == key) return false;
+        if (cur == 0) { g_plKey[idx] = key; return true; }
+    }
+    return false;
+}
+
+static void PathLog(unsigned int caller, const void* path) {
+    InterlockedIncrement(&g_plTotal);
+    if (!g_on || !path || reinterpret_cast<unsigned int>(path) < 0x10000u) return;
+
+    char ps[200];
+    ps[0] = 0;
+    __try { WideToAscii(reinterpret_cast<const wchar_t*>(path), ps, sizeof(ps)); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ps[0] = 0; }
+    if (!ps[0]) return;
+
+    // Ignore the leading-garbage readings: a real WZ path is printable ASCII.
+    int printable = 0;
+    for (int i = 0; ps[i] && i < 120; ++i)
+        if (ps[i] >= 0x20 && ps[i] < 0x7F) ++printable;
+    if (printable < 4) return;
+
+    unsigned int key = 2166136261u;
+    for (int i = 0; ps[i] && i < 150; ++i) { key ^= static_cast<unsigned char>(ps[i]); key *= 16777619u; }
+    key ^= caller;
+    if (!PlSeen(key)) return;
+
+    const bool skill = (strstr(ps, "Skill") != 0) || (strstr(ps, "skill") != 0);
+    if (skill) {
+        if (InterlockedIncrement(&g_plSkill) > 400) return;
+    } else {
+        if (InterlockedIncrement(&g_plEmit) > 1600) return;
+    }
+
+    char line[300];
+    wsprintfA(line, "[com] %s c=%08X p=\"%s\"\r\n",
+              skill ? "SKILLPATH" : "PATH", caller, ps);
+    Emit(line);
+}
+
+
 static void DumpHotSlots();
+static void InstallSlotMap(const char* tag, void* obj);
+static void ProbeOuts();
+
+// Slot 04 of both tables is where the live WZ paths showed up (R93). Redirect
+// only that entry, then let InstallSlotMap wrap it so the counter stub chains
+// into this logger instead of replacing it.
+static void InstallPathLoggerFor(const char* tag, void* obj) {
+    if (!g_on || !obj || !tag) return;
+    if (strcmp(tag, "NameSpace") != 0 && strcmp(tag, "FileSystem") != 0) return;
+
+    unsigned int vt = 0;
+    __try { vt = *reinterpret_cast<unsigned int*>(obj); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { vt = 0; }
+    if (!vt) return;
+
+    enum { kSlot = 4 };
+    unsigned int orig = 0;
+    __try { orig = reinterpret_cast<unsigned int*>(vt)[kSlot]; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { orig = 0; }
+    if (!orig || !IsExec(orig)) return;
+
+    // The two FileSystem objects share one vtable; without this the second
+    // install would chain a logger on top of the first and double every line.
+    for (int i = 0; i < g_plUsed; ++i) if (g_plVt[i] == vt) return;
+
+    void* stub = GenPathStub(orig);
+    if (!stub) return;
+    g_plLogFn = stub;
+    g_plVt[g_plUsed - 1] = vt;
+
+    DWORD old = 0;
+    unsigned int* p = reinterpret_cast<unsigned int*>(vt) + kSlot;
+    if (!VirtualProtect(p, 4, PAGE_READWRITE, &old)) return;
+    *p = reinterpret_cast<unsigned int>(stub);
+    DWORD tmp = 0;
+    VirtualProtect(p, 4, old, &tmp);
+
+    char line[200];
+    wsprintfA(line, "[com] PATHLOG %s[04] orig=%08X now=%08X\r\n",
+              tag, orig, reinterpret_cast<unsigned int>(stub));
+    Emit(line);
+}
 
 static DWORD WINAPI StatsThreadProc(LPVOID) {
     int ticks = 0;
@@ -656,21 +824,122 @@ static DWORD WINAPI StatsThreadProc(LPVOID) {
         Sleep(3000);
         ++ticks;
         if (!g_on) continue;
+        ProbeOuts();          // R94: pick up property vtables as they appear
         DumpHotSlots();
         if ((ticks % 10) == 0) {
             // Heartbeat: proves the stubs are live even when nothing is hot yet.
-            long tot[kMaxMaps] = { 0, 0, 0 };
-            for (int m = 0; m < g_mapUsed; ++m)
-                for (int s = 0; s < g_mapN[m]; ++s) tot[m] += g_mapCnt[m][s];
-            char line[200];
-            wsprintfA(line, "[com] VSUM %s=%u %s=%u %s=%u (calls)\r\n",
-                      g_mapTag[0] ? g_mapTag[0] : "-", tot[0],
-                      g_mapTag[1] ? g_mapTag[1] : "-", tot[1],
-                      g_mapTag[2] ? g_mapTag[2] : "-", tot[2]);
+            char tot[280];
+            tot[0] = 0;
+            for (int m = 0; m < g_mapUsed; ++m) {
+                long sum = 0;
+                for (int s = 0; s < g_mapN[m]; ++s) sum += g_mapCnt[m][s];
+                char one[40];
+                wsprintfA(one, "%s%s=%u", m ? " " : "",
+                          g_mapTag[m] ? g_mapTag[m] : "-", static_cast<unsigned int>(sum));
+                lstrcatA(tot, one);
+            }
+            char line[340];
+            wsprintfA(line, "[com] VSUM %s (calls)\r\n", tot);
             Emit(line);
         }
     }
     return 0;
+}
+
+// ----------------------------------------------------------------------------
+// R94 - property-object discovery
+//
+// Slot 04 hands the looked-up WZ object back through one of its arguments. The
+// R93 run recorded those arguments, and the two that are NOT the path are
+// static addresses in modules that have no ASLR:
+//     00BF0B00   (exe .data,   NameSpace[04] a3)
+//     00BF4003   (exe .data,   NameSpace[04] a2)
+//     50814003   (NameSpace.dll, FileSystem[04] a2)
+// Whatever they hold is a fixed address we can re-read from the stats thread at
+// any time -- no post-call hook, no stack games. Each new object whose vtable
+// looks real gets mapped by InstallSlotMap, and its VHIT line prints a1/a2,
+// which is exactly where a property NAME such as "lt" would show up.
+// ----------------------------------------------------------------------------
+
+static const unsigned int kProbeAddr[] = { 0x00BF0B00u, 0x00BF4003u, 0x50814003u };
+
+static unsigned int SafeRead(unsigned int a, bool* ok) {
+    unsigned int v = 0;
+    *ok = false;
+    if (a < 0x10000u) return 0;
+    __try { v = *reinterpret_cast<unsigned int*>(a); *ok = true; }   // x86: unaligned is fine
+    __except (EXCEPTION_EXECUTE_HANDLER) { *ok = false; }
+    return v;
+}
+
+// The nine vtables R89 found by scanning PCOM.dll's .rdata for runs of code
+// pointers. Restricting auto-instrumentation to these is what makes it safe:
+// writing a stub into an arbitrary "table of function pointers" would silently
+// break the client, and a plain 6-executable-entries test cannot tell the two
+// apart. A PCOM vtable, on the other hand, is by definition an interface table.
+static const unsigned int kPcomVt[] = {
+    0x50C130C0u, 0x50C13110u, 0x50C1328Cu, 0x50C133B4u, 0x50C13440u,
+    0x50C13568u, 0x50C1467Cu, 0x50C146C0u, 0x50C147A8u
+};
+enum { kPcomVtCount = 9 };
+
+static int PcomVtIndex(unsigned int vt) {
+    for (int i = 0; i < kPcomVtCount; ++i) if (kPcomVt[i] == vt) return i;
+    return -1;
+}
+
+static bool LooksLikePropertyObject(unsigned int obj) {
+    if (obj < 0x10000u) return false;
+    bool ok = false;
+    const unsigned int vt = SafeRead(obj, &ok);
+    if (!ok || !vt || PcomVtIndex(vt) < 0) return false;
+    for (int i = 0; i < 6; ++i) {
+        const unsigned int fn = SafeRead(vt + i * 4, &ok);
+        if (!ok || !fn || !IsExec(fn)) return false;
+    }
+    return true;
+}
+
+static void TryMapCandidate(unsigned int v) {
+    if (g_mapUsed >= kMaxMaps || v < 0x10000u) return;
+
+    unsigned int obj = 0;
+    if (LooksLikePropertyObject(v)) {
+        obj = v;
+    } else {
+        bool ok = false;
+        const unsigned int held = SafeRead(v, &ok);        // v may hold the pointer
+        if (ok && held != v && LooksLikePropertyObject(held)) obj = held;
+    }
+    if (!obj) return;
+
+    char* buf = g_mapTagBuf[g_mapUsed];
+    char line[160];
+    bool ok2 = false;
+    const unsigned int vt = SafeRead(obj, &ok2);
+    wsprintfA(line, "[com] OBJ %08X vt=%08X (PCOM vtable #%d)\r\n", obj, vt, PcomVtIndex(vt));
+    Emit(line);
+    wsprintfA(buf, "PCOM%d", PcomVtIndex(vt));
+    InstallSlotMap(buf, reinterpret_cast<void*>(obj));
+}
+
+static void ProbeOuts() {
+    if (g_mapUsed >= kMaxMaps) return;
+
+    // 1) The fixed addresses the R93 log recorded as slot-04's non-path args.
+    for (int i = 0; i < static_cast<int>(sizeof(kProbeAddr) / sizeof(kProbeAddr[0])); ++i) {
+        bool ok = false;
+        const unsigned int held = SafeRead(kProbeAddr[i], &ok);
+        if (ok && held) TryMapCandidate(held);
+        TryMapCandidate(kProbeAddr[i]);
+    }
+
+    // 2) Whatever the counter stubs captured for slot 04 -- this finds the
+    //    property object even if the three hard-coded addresses miss.
+    for (int m = 0; m < g_mapUsed; ++m) {
+        if (g_mapN[m] <= 4) continue;
+        for (int k = 2; k <= 3; ++k) TryMapCandidate(g_mapA[m][4][k]);
+    }
 }
 
 // Print each slot the first time it becomes non-zero, with caller + arguments.
