@@ -418,6 +418,38 @@ int g_assassinChargePct = 100;
 
 extern "C" __declspec(naked) void CombatAssassinChargeFinalCave(void) {
     __asm {
+        // R100: the shadow-partner copy row must NOT be charged a second time.
+        //
+        // The copy branch joins at 0x790283, writes the copied row into
+        // [ebp-0x20] at 0x790286 and then falls into 0x79028F. For every skill
+        // EXCEPT 4221001 that compare takes `jne 0x790312` and the copy row
+        // never reaches the charge block. Assassinate is the only id that
+        // matches, so its copy row walks straight into 0x790306 and gets
+        // multiplied by the charge factor AGAIN -- while the value it copied
+        // from the front half already carries that factor.
+        //
+        // Result: partner row = body row x prop/100 x charge. At charge 5 the
+        // partner row lands at 2.5x the body row, i.e. "the clone hits harder
+        // than me", and the whole attack lands in the millions.
+        //
+        // The native predicate is reused verbatim (same one IsDamageCopyRow
+        // uses): shadow flag set, n >= 2, j >= n/2. Copy rows resume at
+        // 0x790312 with the x87 stack already empty (0x790286 did the fstp),
+        // so skipping is stack-neutral.
+        ; eax on entry is the native factor (min(sec,WZtime)/3+1, from
+        ; 0x790305) and the code below still needs it, so park it first.
+        push eax
+        mov  eax, dword ptr [ebp + 0x34]
+        test eax, eax
+        je   acf_charge
+        mov  eax, dword ptr [ebp + 0x20]
+        cmp  eax, 2
+        jl   acf_charge
+        shr  eax, 1
+        cmp  dword ptr [ebp + 0x24], eax
+        jge  acf_copy_row
+    acf_charge:
+        pop  eax
         mov  g_assassinChargeFinalNative, eax   ; native = min(sec,WZtime)/3+1
         pushad
         push edi                                ; edi = WZ time, set at 0x7902d3
@@ -451,6 +483,12 @@ extern "C" __declspec(naked) void CombatAssassinChargeFinalCave(void) {
         idiv ecx
         mov  dword ptr [ebp - 8], eax
         popad
+        mov  edx, 0x00790312
+        jmp  edx
+    acf_copy_row:
+        ; Partner row: keep the copied value exactly as 0x790286 stored it.
+        ; No charge multiply, no [ebp-8] update (A12 never sees copy rows).
+        pop  eax
         mov  edx, 0x00790312
         jmp  edx
     }
@@ -747,8 +785,19 @@ extern "C" void CombatAssassinFinisherFix(double* dmg, const void* frameEbp) {
         g_assassinPassiveTick = now;
         return;
     }
-    if (FrameInt(f, 0x20) != 1) {
-        return;   // not the finisher
+    if (FrameInt(f, 0x24) != 0) {
+        return;   // not row 0 of this call
+    }
+    // R100: the finisher is its own PDamage call (n=1, j=0). Shadow expansion
+    // doubles that call to n=2 BEFORE PDamage runs, so the old `n == 1` test
+    // silently switched this whole fix off as soon as shadowMelee was on --
+    // which is exactly the state the fusion baseline ships in.
+    // Rows 1..3 of a cast are one call with j=0..2; their j=0 row takes the
+    // `b8 >= 100` branch above and returns before reaching this point, so
+    // requiring row 0 plus n <= 2 still identifies the finisher unambiguously.
+    const int rows = FrameInt(f, 0x20);
+    if (rows > 2) {
+        return;   // rows 1..3 of the cast, or their expanded copy rows
     }
     if (g_assassinPassiveTick == 0 || now - g_assassinPassiveTick > 2500u) {
         return;   // passive never fired on this cast => the character lacks it
