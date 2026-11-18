@@ -131,6 +131,7 @@ inline void DumpVtable(const char* tag, void* obj) {
 // R91 forward declaration: OnCreate installs the GetObject trace once the
 // NameSpace object exists (definition further down).
 inline void InstallGetObjectHook();
+inline void InstallResManHook();
 
 // Called from the three AutoTypes.h lambdas AFTER the original wrapper ran.
 // pHolder is [ebp+0xc] i.e. the address of the out variable.
@@ -158,8 +159,9 @@ inline void OnCreate(const char* tag, const void* a0, const void* pHolder) {
               *reinterpret_cast<unsigned int*>(0x00BF14E0));
     Emit(line);
 
-    // R91: the NameSpace object is alive from here on, so its vtable slot can be
-    // redirected (see InstallGetObjectHook).
+    // R91/R92: install as soon as each object exists. ResMan is created first,
+    // so its GetObject slot is redirected before any WZ traffic happens.
+    if (strcmp(tag, "ResMan") == 0) InstallResManHook();
     if (strcmp(tag, "NameSpace") == 0) InstallGetObjectHook();
 }
 
@@ -329,6 +331,164 @@ inline HRESULT __stdcall NsGetObjectHooked(void* self, const wchar_t* path, void
               ps, reinterpret_cast<unsigned int>(obj), vt);
     Emit(line);
     return hr;
+}
+
+// ============================================================================
+// R92 - IWzResMan::GetObject trace
+//
+// WHY: R91 patched IWzNameSpace::GetObject ([10] of the NameSpace table) and the
+// owner's run produced ZERO skill lines during Assassinate. NameSpace::GetObject
+// resolves a RELATIVE path inside one mounted namespace; the engine-level entry
+// every caller uses with a full path ("Skill/422.img/4221001/level/30") is
+// IWzResMan::GetObject on the singleton at [0xBF14E8] (dump: this=01154524,
+// vt=51006140).
+//
+// ResMan.dll vtable @ 0x51006140 (13 slots, [13]=0):
+//   [03] 0x5100353e  [04] 0x51003559  [05] 0x51003566
+//   [06] 0x510035e8  <-- GetObject, ends `ret 0xc` (3 args)
+//   [07] 0x51003740  <-- variant, path in [ebp+0xc], no out check
+//   [08] 0x51003cb7  <-- `ret 0x1c` (7 args), type_info overload
+//
+// [06] disassembly:
+//   510035E8  mov eax,<scopetable> ; call __EH_prolog      <-- no Detours here
+//   510035F9  cmp dword ptr [ebp+0xc],0 ; je  -> 0x80004003
+//   51003606  mov esi,[ebp+0x10]
+//   5100373D  ret 0xc
+// so: HRESULT __stdcall (this, const wchar_t* path, void** out).
+//
+// Also an __EH_prolog entry, so this is again a VTABLE SLOT patch, and the
+// replacement is a naked tail-jump: pushad / log / popad / jmp [orig]. The stack
+// and the return address are untouched, so the original `ret 0xc` unwinds
+// exactly as before -- if [06] ever turns out to be a different method we get
+// garbage in the log but no crash.
+// ============================================================================
+
+typedef HRESULT(__stdcall* tRmGetObject)(void* self, const wchar_t* path, void** out);
+
+static void* g_rmGoOrig = 0;
+static volatile LONG g_rmInstalled = 0;
+static volatile LONG g_rmTotal = 0;
+static volatile LONG g_rmEmitSkill = 0;
+static volatile LONG g_rmEmitLt = 0;
+static volatile LONG g_rmEmitOther = 0;
+static volatile LONG g_rmEmitAny = 0;
+static volatile LONG g_rmSummary = 0;
+
+void RmGoLog(unsigned int caller, const void* path, void** out);
+
+static __declspec(naked) void RmGetObjectHook(void) {
+    __asm {
+        pushad
+        ; pushad put esp 0x20 lower, so the original frame starts at [esp+0x20]:
+        ;   +0x20 = return address (real caller), +0x24 = this,
+        ;   +0x28 = path (wchar_t*),             +0x2c = out (void**)
+        mov  eax, dword ptr [esp + 0x20]
+        mov  ecx, dword ptr [esp + 0x28]
+        mov  edx, dword ptr [esp + 0x2c]
+        push edx
+        push ecx
+        push eax
+        call RmGoLog
+        add  esp, 12
+        popad
+        jmp  dword ptr [g_rmGoOrig]
+    }
+}
+
+// Called from the naked hook. Kept as a normal C function so __try/__except is
+// available: path is an untrusted pointer and reading it may fault.
+void RmGoLog(unsigned int caller, const void* path, void** out) {
+    if (!g_on) return;
+    const LONG n = InterlockedIncrement(&g_rmTotal);
+
+    if ((n % 500) == 0) {
+        char sum[240];
+        wsprintfA(sum, "[com] RSUMMARY n=%d skill=%d lt=%d any=%d other=%d\r\n",
+                  n, g_rmEmitSkill, g_rmEmitLt, g_rmEmitAny, g_rmEmitOther);
+        Emit(sum);
+    }
+
+    char ps[224];
+    ps[0] = 0;
+    if (path) {
+        __try { WideToAscii(reinterpret_cast<const wchar_t*>(path), ps, sizeof(ps)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ps[0] = 0; }
+    }
+    if (!ps[0]) return;
+
+    const int cls = Classify(ps);
+    if (cls == 0) {
+        // First few unmatched paths raw, both encodings: proves the hook is live
+        // and shows what the real path format looks like.
+        if (InterlockedIncrement(&g_rmEmitAny) <= kCapAny) {
+            char pa[224];
+            char line[480];
+            pa[0] = 0;
+            __try { AnsiRaw(path, pa, sizeof(pa)); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { pa[0] = 0; }
+            wsprintfA(line, "[com] RMGANY c=%08X wide=\"%s\" ansi=\"%s\"\r\n", caller, ps, pa);
+            Emit(line);
+        }
+        return;
+    }
+
+    volatile LONG* pCounter = &g_rmEmitOther;
+    LONG cap = kCapOther;
+    if (cls == 3)      { pCounter = &g_rmEmitLt;    cap = kCapLt; }
+    else if (cls == 2) { pCounter = &g_rmEmitSkill; cap = kCapSkill; }
+    if (InterlockedIncrement(pCounter) > cap) return;
+
+    void* obj = 0;
+    unsigned int vt = 0;
+    __try { obj = out ? *out : 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { obj = 0; }
+    __try { if (obj) vt = *reinterpret_cast<unsigned int*>(obj); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { vt = 0; }
+
+    char line[400];
+    wsprintfA(line, "[com] RMG k=%d c=%08X path=\"%s\" out=%08X vt=%08X\r\n",
+              cls, caller, ps, reinterpret_cast<unsigned int>(obj), vt);
+    Emit(line);
+}
+
+inline void InstallResManHook() {
+    if (!g_on) return;
+    if (InterlockedCompareExchange(&g_rmInstalled, 1, 0) != 0) return;
+
+    char line[240];
+    HMODULE h = GetModuleHandleA("ResMan.dll");
+    if (!h) { Emit("[com] RMG FAIL: ResMan.dll not loaded\r\n"); return; }
+
+    const unsigned int base = reinterpret_cast<unsigned int>(h);
+    const unsigned int vtAddr = base + 0x6140u;      // IWzResMan vtable
+    const unsigned int slot = vtAddr + 0x18u;        // [06]
+    unsigned int* pSlot = reinterpret_cast<unsigned int*>(slot);
+
+    unsigned int orig = 0;
+    __try { orig = *pSlot; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { orig = 0; }
+
+    const unsigned int expect = base + 0x35E8u;      // GetObject
+    if (orig != expect) {
+        wsprintfA(line, "[com] RMG FAIL: slot=%08X orig=%08X expect=%08X\r\n", slot, orig, expect);
+        Emit(line);
+        return;
+    }
+
+    DWORD old = 0;
+    if (!VirtualProtect(pSlot, 4, PAGE_READWRITE, &old)) {
+        wsprintfA(line, "[com] RMG FAIL: VirtualProtect err=%u\r\n", GetLastError());
+        Emit(line);
+        return;
+    }
+    g_rmGoOrig = reinterpret_cast<void*>(orig);
+    *pSlot = reinterpret_cast<unsigned int>(&RmGetObjectHook);
+    DWORD tmp = 0;
+    VirtualProtect(pSlot, 4, old, &tmp);
+
+    wsprintfA(line, "[com] RMG installed vt=%08X slot=%08X orig=%08X now=%08X\r\n",
+              vtAddr, slot, orig, reinterpret_cast<unsigned int>(&RmGetObjectHook));
+    Emit(line);
 }
 
 inline void InstallGetObjectHook() {
