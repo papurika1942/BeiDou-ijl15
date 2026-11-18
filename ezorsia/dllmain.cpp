@@ -9,7 +9,6 @@
 #include "HpMpAlert.h"
 #include "SelectCharMacFix.h"
 #include "CombatDamage.h"
-#include "AssassinLunge.h"
 #include "fusion_tier.h"
 #pragma comment(lib, "ws2_32.lib")
 
@@ -148,11 +147,10 @@ static int g_assassinRushProbe = 0;
 // R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
 // rewriting the packet endpoint + local coordinate back to the segment start.
 static int g_assassinNoRush = 0;
-// R95: client-side candidate for the same dash. assassinLungeProbe=1 only logs
-// the per-row X accumulation at 0x00981112; assassinNoLunge=1 also skips it.
-// Both default off, both verify the target bytes before writing.
-static int g_assassinLungeProbe = 0;
-static int g_assassinNoLunge = 0;
+// R99: the R95/R96 dash cave switches (assassinLungeProbe / assassinNoLunge)
+// are retired. The cave target was proven dead in R96 and the R97 rewrite
+// crashed the client, so both keys are now ignored if still present in a
+// stale config.
 // R42 (ZiMo v2 native patches): all four are gameplay-changing exe byte
 // patches lifted from ZiMo ijl15.dll 0x10011820. They are OFF by default so a
 // merged dll + stock config stays bit-identical to the R41 baseline. Every
@@ -298,8 +296,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
-			g_assassinLungeProbe = reader.GetInteger("optional", "assassinLungeProbe", 0);
-			g_assassinNoLunge = reader.GetInteger("optional", "assassinNoLunge", 0);
 			// R90: PCOM create-object probe. Must be armed BEFORE the
 			// PcCreateObject hooks further down, because the WZ namespace is
 			// mounted immediately after those hooks go live. Inert by default.
@@ -341,9 +337,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		// exactly like "the client never creates these objects", which cost two
 		// runs. Report them while we still have the probe armed.
 		{
-			const bool hResMan = HookPcCreateObject_IWzResMan(true);
-			const bool hNameSpace = HookPcCreateObject_IWzNameSpace(true);
-			const bool hFileSystem = HookPcCreateObject_IWzFileSystem(true);
+			// R99 baseline: only attached while comProbe=1. R94 proved the WZ
+			// property layer never passes through these factories, so with the
+			// probe off there is nothing to gain and one Detours trampoline per
+			// factory to pay for.
+			const bool wantCom = ComProbe::IsOn();
+			const bool hResMan = wantCom ? HookPcCreateObject_IWzResMan(true) : false;
+			const bool hNameSpace = wantCom ? HookPcCreateObject_IWzNameSpace(true) : false;
+			const bool hFileSystem = wantCom ? HookPcCreateObject_IWzFileSystem(true) : false;
 			if (ComProbe::IsOn()) {
 				char hookLine[160];
 				wsprintfA(hookLine, "[com] hooks ResMan=%d NameSpace=%d FileSystem=%d\r\n",
@@ -385,10 +386,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
 		SetRushNoRush(g_assassinNoRush);
-		// R97: hardware write breakpoints on the player object's two coordinate
-		// pairs, armed from the R72-proven packet-builder site. Observation only:
-		// the handler reports the faulting EIP and never writes game memory.
-		AssassinLunge::Install();
+		// R99 baseline: the R95~R97 dash probes (multi-row builder cave, packet
+		// site cave, hardware write breakpoints) are gone. R97's Dr/VEH scheme
+		// crashed the client on landing, and R95/R96 proved the builder is not
+		// even on the assassinate path. Nothing to arm here.
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);
