@@ -133,11 +133,16 @@ static bool RewriteSelectCharMacList(COutPacket* packet) {
 // ---------------------------------------------------------------------------
 static long g_rushProbe = 0;
 static long g_rushNoRush = 0;             // R74: 0=off; 1=cancel assassinate dash
-// R75: op=0x29 carries NO pre-dash start (sx==x proven on-server). Capture the
-// local coord (this+0x1E4/0x1E8) at EVERY movement packet; the value latched
-// before a dash packet is the last known pre-rush position. Pure observation.
-static short g_prevLocalX = 0, g_prevLocalY = 0;
+// R75: op=0x29 carries NO pre-dash start (sx==x AND px==x proven on-server:
+// both cmd0 and the latched local coord equal the endpoint by send time).
+// R76: the only stable origin is the PREVIOUS dash endpoint: standing
+// assassinate dashes step a constant -150 in x (434->284, 422->272), so the
+// last dash's endpoint == this dash's start. Cache it; the plausible guard
+// rejects a stale origin after real walking.
+static short g_prevLocalX = 0, g_prevLocalY = 0;   // R75 evidence (== endpoint)
 static bool  g_hasPrevLocal = false;
+static short g_lastDashX = 0, g_lastDashY = 0;     // R76: previous dash endpoint
+static bool  g_hasLastDash = false;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
@@ -246,47 +251,48 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
         wsprintfA(tmp, "%u,", cmds[i]);
         strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
     }
-    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d sx=%d sy=%d gotS=%d px=%d py=%d hasP=%d size=%lu caller=%08X ctick=%ld\r\n",
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d sx=%d sy=%d gotS=%d px=%d py=%d hasP=%d lx=%d ly=%d hasL=%d size=%lu caller=%08X ctick=%ld\r\n",
               opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY,
               startX, startY, gotStart ? 1 : 0,
-              prevX, prevY, hadPrev ? 1 : 0, size, callerVA, g_rushCaveTicks);
+              prevX, prevY, hadPrev ? 1 : 0,
+              g_lastDashX, g_lastDashY, g_hasLastDash ? 1 : 0,
+              size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
 
-    // R75 scheme B (source-level): cancel the Assassinate dash.
-    // R74 used sx (cmd 0/5/17) as the origin, but on-server sx==x was proven:
-    // that segment carries the SAME endpoint, so rolling back to it is a no-op.
-    // The real pre-rush origin is the local coordinate latched at the previous
-    // movement packet (px/py). Only act when a plausible origin exists:
-    //   - hadPrev, and the endpoint differs from px/py, and
-    //   - the delta is a modest dash step (<= 512 px), so a stale latch from a
-    //     long gap cannot teleport the player.
+    // R76 scheme B (source-level): cancel the Assassinate dash.
+    // R74 sx and R75 latched-local were both proven == endpoint (no origin in
+    // the packet at send time). R76 origin = PREVIOUS dash endpoint (lx/ly),
+    // cached across packets: standing assassinate steps a constant -150 in x,
+    // so the last dash endpoint is this dash's start. Guard:
+    //   - hasL (never act on the very first dash, no origin yet);
+    //   - dx/dy non-zero but a modest dash step (<=512 px), so a stale origin
+    //     after genuine walking cannot teleport the player.
     // BOTH sides must agree: rewrite the dash endpoint in the packet AND the
     // local authoritative coordinate to the same origin => no rubber-band.
     // Default g_rushNoRush=0 => pure observation, zero gameplay change.
-    if (g_rushNoRush != 0 && dashCmd == 8 && hadPrev && dashXOff != 0) {
-        const int dx = static_cast<int>(dashX) - static_cast<int>(prevX);
-        const int dy = static_cast<int>(dashY) - static_cast<int>(prevY);
-        const bool plausible = (dx != 0 || dy != 0)
+    if (dashCmd == 8) {
+        const short originX = g_lastDashX;
+        const short originY = g_lastDashY;
+        const int dx = static_cast<int>(dashX) - static_cast<int>(originX);
+        const int dy = static_cast<int>(dashY) - static_cast<int>(originY);
+        const bool plausible = g_hasLastDash && (dx != 0 || dy != 0)
                             && dx >= -512 && dx <= 512 && dy >= -512 && dy <= 512;
-        char nl[256];
-        wsprintfA(nl, "[rush] NORUSH dash=%d,%d origin=%d,%d dx=%d dy=%d plausible=%d off=%lu\r\n",
-                  dashX, dashY, prevX, prevY, dx, dy, plausible ? 1 : 0, dashXOff);
-        OutputDebugStringA(nl);
-        if (plausible) {
-            // Rewrite packet dash endpoint = latched origin (both x and y).
-            WriteU16(const_cast<unsigned char*>(d) + dashXOff, static_cast<unsigned short>(prevX));
-            WriteU16(const_cast<unsigned char*>(d) + dashXOff + 2, static_cast<unsigned short>(prevY));
+        if (g_rushNoRush != 0 && plausible && dashXOff != 0) {
+            char nl[256];
+            wsprintfA(nl, "[rush] NORUSH dash=%d,%d origin=%d,%d dx=%d dy=%d off=%lu\r\n",
+                      dashX, dashY, originX, originY, dx, dy, dashXOff);
+            OutputDebugStringA(nl);
+            // Rewrite packet dash endpoint = cached origin (both x and y).
+            WriteU16(const_cast<unsigned char*>(d) + dashXOff, static_cast<unsigned short>(originX));
+            WriteU16(const_cast<unsigned char*>(d) + dashXOff + 2, static_cast<unsigned short>(originY));
 
             // Roll local coordinate back to the same origin so client/server agree.
             const unsigned int actor = g_rushActorThis;
             if (actor > 0x10000 && actor < 0x7FFFFFF0) {
                 __try {
                     int* local = reinterpret_cast<int*>(actor);
-                    local[0x1E4 / 4] = static_cast<int>(prevX);
-                    local[0x1E8 / 4] = static_cast<int>(prevY);
-                    // Re-latch so the next packet starts from the rolled-back origin.
-                    g_prevLocalX = prevX;
-                    g_prevLocalY = prevY;
+                    local[0x1E4 / 4] = static_cast<int>(originX);
+                    local[0x1E8 / 4] = static_cast<int>(originY);
                     char al2[160];
                     wsprintfA(al2, "[rush] NORUSH localNow=%d,%d\r\n",
                               local[0x1E4 / 4], local[0x1E8 / 4]);
@@ -296,6 +302,12 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
                 }
             }
         }
+        // Cache the ORIGINAL endpoint of THIS dash (before any rewrite) as the
+        // origin for the next dash. Kept even when the switch is off, so the
+        // first on-dash already has a valid origin.
+        g_lastDashX = dashX;
+        g_lastDashY = dashY;
+        g_hasLastDash = true;
     }
 
     // R71: unconditional self-evidence. Previously the ACTOR line was gated
