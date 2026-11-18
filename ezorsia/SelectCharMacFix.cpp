@@ -375,6 +375,32 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
             if (hits == 0) {
                 OutputDebugStringA("[rush] HIT none +0..+7F8 (this is not the coord object)\r\n");
             }
+
+            // R80: dump the movement-command queue that 0x68a88d serializes.
+            // [this+0x20] holds the intrusive-list head pointer; 0x68a88d reads
+            // nodes with [node+0xc]=count, [node+0x10]=coord, and re-encodes the
+            // timestamp via 0x416563/0x4165b1. THIS is the client-side prediction
+            // path that actually moves the character on screen -- unlike the
+            // packet endpoint and this+0x1E4 we rewrote (both proved inert).
+            // Pure observation: bounded to the first 6 dash packets.
+            if (s_rushHits <= 6) {
+                const unsigned int qh = *reinterpret_cast<const unsigned int*>(base + 0x20);
+                char ql[256];
+                wsprintfA(ql, "[rush] QUEUE head=%08X this=%08X want=%d,%d\r\n",
+                          qh, actor, static_cast<int>(dashX), static_cast<int>(dashY));
+                OutputDebugStringA(ql);
+                if (qh > 0x10000 && qh < 0x7FFFFFF0) {
+                    const unsigned char* qb = reinterpret_cast<const unsigned char*>(qh) - 0x20;
+                    for (int row = 0; row < 5; ++row) {
+                        const int* qi = reinterpret_cast<const int*>(qb + row * 16);
+                        wsprintfA(ql, "[rush] QMEM %+03X %08X %08X %08X %08X\r\n",
+                                  static_cast<int>(row * 16) - 0x20,
+                                  static_cast<unsigned>(qi[0]), static_cast<unsigned>(qi[1]),
+                                  static_cast<unsigned>(qi[2]), static_cast<unsigned>(qi[3]));
+                        OutputDebugStringA(ql);
+                    }
+                }
+            }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             OutputDebugStringA("[rush] FIELDS/HIT unreadable\r\n");
         }
