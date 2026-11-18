@@ -134,6 +134,7 @@ static bool RewriteSelectCharMacList(COutPacket* packet) {
 static long g_rushProbe = 0;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
+unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
 
 static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
@@ -218,6 +219,39 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
               opcode, numCommands, tick, cmdStr, dashCmd, startX, startY,
               dashX, dashY, dashX - startX, size, callerVA);
     OutputDebugStringA(line);
+
+    // R70: dump the move sender's object fields so we can identify which
+    // offset holds the local coordinate that jumps +/-150 on Assassinate.
+    const unsigned int actor = g_rushActorThis;
+    if (actor > 0x10000 && actor < 0x7FFFFFF0) {
+        __try {
+            const int* p = reinterpret_cast<const int*>(actor);
+            char al[192];
+            wsprintfA(al, "[rush] ACTOR this=%08X +20=%d +40=%d +60=%d +78=%d +258=%d\r\n",
+                      actor, p[8], p[16], p[24], p[30], p[150]);
+            OutputDebugStringA(al);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            OutputDebugStringA("[rush] ACTOR unreadable\r\n");
+        }
+    }
+}
+
+// R70: capture the move-packet sender's `this` at 0x9C8964 (thiscall/ecx).
+// Disassembly: esi = this+0x20; coords written back at [esi+0x40]/[esi+0x58]
+// == this+0x60/0x78; [this+0x258] selects the move branch (3/4 = special).
+// Cave re-emits the 6 overwritten bytes (push ebp/mov ebp,esp/push ecx/push
+// ecx/push ebx) and resumes at 0x9C896A; ecx is untouched by the save.
+extern "C" __declspec(naked) void RushActorSaveCave(void) {
+    __asm {
+        mov  g_rushActorThis, ecx
+        push ebp
+        mov  ebp, esp
+        push ecx
+        push ecx
+        push ebx
+        mov  eax, 0x009C896A
+        jmp  eax
+    }
 }
 
 void RushProbeSetImpl(bool enable) {
@@ -225,6 +259,7 @@ void RushProbeSetImpl(bool enable) {
     if (enable) {
         InterlockedExchange(&s_rushSamples, 0);
         InterlockedExchange(&s_rushHits, 0);
+        Memory::CodeCave(&RushActorSaveCave, 0x009C8964, 6);
     }
 }
 
