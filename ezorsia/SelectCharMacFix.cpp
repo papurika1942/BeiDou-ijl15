@@ -259,6 +259,21 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
               size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
 
+    // R77: dump the 9-byte packet header (d+2..d+10) as raw bytes + i16 words.
+    // Static: this header is filled from this+0x30/0x48/0x60/0x78 via fild/fstp
+    // float conversion in 0x9cb992; never measured before. If any word tracks
+    // the pre-rush origin it removes the need for cross-packet caching.
+    {
+        char hh[192];
+        const unsigned char* h = d + 2;
+        wsprintfA(hh, "[rush] HEADER %02X%02X %02X%02X %02X%02X %02X%02X %02X w=%d,%d,%d,%d want=%d,%d\r\n",
+                  h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8],
+                  static_cast<short>(ReadU16(h)), static_cast<short>(ReadU16(h + 2)),
+                  static_cast<short>(ReadU16(h + 4)), static_cast<short>(ReadU16(h + 6)),
+                  dashX, dashY);
+        OutputDebugStringA(hh);
+    }
+
     // R76 scheme B (source-level): cancel the Assassinate dash.
     // R74 sx and R75 latched-local were both proven == endpoint (no origin in
     // the packet at send time). R76 origin = PREVIOUS dash endpoint (lx/ly),
