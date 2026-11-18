@@ -133,6 +133,9 @@ inline void DumpVtable(const char* tag, void* obj) {
 inline void InstallGetObjectHook();
 inline void InstallResManHook();
 
+// R93 forward declaration: whole-vtable traffic map (definition further down).
+inline void InstallSlotMapsFor(const char* tag, void* obj);
+
 // Called from the three AutoTypes.h lambdas AFTER the original wrapper ran.
 // pHolder is [ebp+0xc] i.e. the address of the out variable.
 inline void OnCreate(const char* tag, const void* a0, const void* pHolder) {
@@ -163,6 +166,11 @@ inline void OnCreate(const char* tag, const void* a0, const void* pHolder) {
     // so its GetObject slot is redirected before any WZ traffic happens.
     if (strcmp(tag, "ResMan") == 0) InstallResManHook();
     if (strcmp(tag, "NameSpace") == 0) InstallGetObjectHook();
+
+    // R93: after the two Loggers above are in place, wrap EVERY slot of this
+    // object's vtable in a counter stub. The logger therefore becomes the
+    // counter's tail-jump target, so nothing is lost.
+    InstallSlotMapsFor(tag, obj);
 }
 
 // ============================================================================
@@ -540,6 +548,241 @@ inline void InstallGetObjectHook() {
     wsprintfA(line, "[com] GOBJ installed vt=%08X slot=%08X orig=%08X now=%08X\r\n",
               vtAddr, slot, orig, reinterpret_cast<unsigned int>(&NsGetObjectHooked));
     Emit(line);
+}
+
+// ============================================================================
+// R93 - WHOLE-VTABLE TRAFFIC MAP
+//
+// WHY: R92 patched IWzResMan vtable[06] and the owner's run logged
+//   `RMG installed vt=51006140 slot=51006158 orig=510035E8 now=799F8D40`
+// -- i.e. the write definitely landed -- yet the whole session produced ZERO
+// RMG / RSUMMARY lines, while Assassinate clearly ran (CRITFRAME base8=130 etc).
+// So slot [06] is simply never called. R91's NameSpace[10] was equally silent.
+//
+// Guessing the next slot is a waste of the owner's machine time, so instead we
+// replace EVERY code slot of the three vtables with a counter stub and let the
+// client tell us which ones it actually uses, together with the caller address
+// and the first-call arguments.
+//
+// Stub layout (generated into one RWX page, ~70 bytes per slot):
+//   pushfd
+//   pushad
+//   lock inc dword ptr [cnt]
+//   cmp  dword ptr [cnt], 1      ; first call only
+//   jne  skip
+//   mov  eax,[esp+0x24]          ; return address  (pushfd+pushed = 0x24 bytes)
+//   mov  [capRet],eax
+//   mov  eax,[esp+0x28] ; mov [capA0],eax      ; arg0 = this
+//   mov  eax,[esp+0x2c] ; mov [capA1],eax      ; arg1 (usually the path)
+//   mov  eax,[esp+0x30] ; mov [capA2],eax
+//   mov  eax,[esp+0x34] ; mov [capA3],eax
+//  skip:
+//   popad
+//   popfd
+//   jmp  dword ptr [orig]        ; original method, stack and regs untouched
+//
+// Registers and flags are fully restored before the tail jump, so the callee
+// (including the __EH_prolog entries and the MI thunks) behaves exactly as
+// before. This is a read-only measurement apart from the four-byte slot writes.
+// ============================================================================
+
+enum { kMaxMaps = 3, kMaxSlots = 32 };
+
+static const char*    g_mapTag[kMaxMaps]   = { 0, 0, 0 };
+static unsigned int   g_mapVt[kMaxMaps]    = { 0, 0, 0 };
+static int            g_mapN[kMaxMaps]     = { 0, 0, 0 };
+static unsigned int   g_mapOrig[kMaxMaps][kMaxSlots];
+static volatile LONG  g_mapCnt[kMaxMaps][kMaxSlots];
+static unsigned int   g_mapRet[kMaxMaps][kMaxSlots];
+static unsigned int   g_mapA[kMaxMaps][kMaxSlots][4];
+static volatile LONG  g_mapShown[kMaxMaps][kMaxSlots];
+static int            g_mapUsed = 0;
+static volatile LONG  g_statsThread = 0;
+
+static unsigned char* g_stubPage = 0;
+static int            g_stubUsed = 0;
+
+// Emit one counter stub and return its address. Hand-assembled because each
+// slot needs its own counter / capture / tail-jump immediates.
+static void* GenStub(int m, int s) {
+    if (!g_stubPage) {
+        g_stubPage = reinterpret_cast<unsigned char*>(
+            VirtualAlloc(0, 0x8000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!g_stubPage) return 0;
+    }
+    if (g_stubUsed > 0x8000 - 128) return 0;
+
+    unsigned char* base = g_stubPage + g_stubUsed;
+    unsigned char* q = base;
+    const unsigned int cnt  = reinterpret_cast<unsigned int>(&g_mapCnt[m][s]);
+    const unsigned int capR = reinterpret_cast<unsigned int>(&g_mapRet[m][s]);
+    const unsigned int capA = reinterpret_cast<unsigned int>(&g_mapA[m][s][0]);
+    const unsigned int orig = reinterpret_cast<unsigned int>(&g_mapOrig[m][s]);
+
+    *q++ = 0x9C;                                        // pushfd
+    *q++ = 0x60;                                        // pushad
+    *q++ = 0xF0; *q++ = 0xFF; *q++ = 0x05;              // lock inc dword ptr [cnt]
+        *reinterpret_cast<unsigned int*>(q) = cnt; q += 4;
+    *q++ = 0x83; *q++ = 0x3D;                           // cmp dword ptr [cnt], 1
+        *reinterpret_cast<unsigned int*>(q) = cnt; q += 4; *q++ = 0x01;
+    *q++ = 0x75; unsigned char* jneDisp = q++;          // jne skip
+
+    *q++ = 0x8B; *q++ = 0x44; *q++ = 0x24; *q++ = 0x24;  // mov eax,[esp+0x24]
+    *q++ = 0xA3; *reinterpret_cast<unsigned int*>(q) = capR; q += 4;
+    for (int k = 0; k < 4; ++k) {
+        *q++ = 0x8B; *q++ = 0x44; *q++ = 0x24;
+        *q++ = static_cast<unsigned char>(0x28 + k * 4);          // mov eax,[esp+argN]
+        *q++ = 0xA3;
+        *reinterpret_cast<unsigned int*>(q) = capA + k * 4; q += 4;
+    }
+    *jneDisp = static_cast<unsigned char>(q - (jneDisp + 1));     // patch short jne
+
+    *q++ = 0x61;                                        // popad
+    *q++ = 0x9D;                                        // popfd
+    *q++ = 0xFF; *q++ = 0x25;                           // jmp dword ptr [orig]
+        *reinterpret_cast<unsigned int*>(q) = orig; q += 4;
+
+    const int len = static_cast<int>(q - base);
+    g_stubUsed += len;
+    FlushInstructionCache(GetCurrentProcess(), base, static_cast<SIZE_T>(len));
+    return base;
+}
+
+static void DumpHotSlots();
+
+static DWORD WINAPI StatsThreadProc(LPVOID) {
+    int ticks = 0;
+    for (;;) {
+        Sleep(3000);
+        ++ticks;
+        if (!g_on) continue;
+        DumpHotSlots();
+        if ((ticks % 10) == 0) {
+            // Heartbeat: proves the stubs are live even when nothing is hot yet.
+            long tot[kMaxMaps] = { 0, 0, 0 };
+            for (int m = 0; m < g_mapUsed; ++m)
+                for (int s = 0; s < g_mapN[m]; ++s) tot[m] += g_mapCnt[m][s];
+            char line[200];
+            wsprintfA(line, "[com] VSUM %s=%u %s=%u %s=%u (calls)\r\n",
+                      g_mapTag[0] ? g_mapTag[0] : "-", tot[0],
+                      g_mapTag[1] ? g_mapTag[1] : "-", tot[1],
+                      g_mapTag[2] ? g_mapTag[2] : "-", tot[2]);
+            Emit(line);
+        }
+    }
+    return 0;
+}
+
+// Print each slot the first time it becomes non-zero, with caller + arguments.
+static void DumpHotSlots() {
+    char line[420];
+    for (int m = 0; m < g_mapUsed; ++m) {
+        for (int s = 0; s < g_mapN[m]; ++s) {
+            const LONG n = g_mapCnt[m][s];
+            if (n <= 0 || g_mapShown[m][s]) continue;
+            g_mapShown[m][s] = 1;
+
+            const unsigned int c  = g_mapRet[m][s];
+            const unsigned int a0 = g_mapA[m][s][0];
+            const unsigned int a1 = g_mapA[m][s][1];
+            const unsigned int a2 = g_mapA[m][s][2];
+            const unsigned int a3 = g_mapA[m][s][3];
+
+            wsprintfA(line, "[com] VHIT %s[%02d] n=%u c=%08X a0=%08X a1=%08X a2=%08X a3=%08X\r\n",
+                      g_mapTag[m], s, static_cast<unsigned int>(n), c, a0, a1, a2, a3);
+            Emit(line);
+
+            // a1 is the path for every GetObject-shaped method; a2 is the out
+            // pointer for those and the path for the 2-arg variants. Print both
+            // readings so an encoding mistake is visible immediately.
+            const unsigned int probe[2] = { a1, a2 };
+            for (int k = 0; k < 2; ++k) {
+                const unsigned int p = probe[k];
+                if (p < 0x10000u) continue;
+                char pw[200];
+                char pa[200];
+                pw[0] = 0;
+                pa[0] = 0;
+                __try { WideToAscii(reinterpret_cast<const wchar_t*>(p), pw, sizeof(pw)); }
+                __except (EXCEPTION_EXECUTE_HANDLER) { pw[0] = 0; }
+                __try { AnsiRaw(reinterpret_cast<const void*>(p), pa, sizeof(pa)); }
+                __except (EXCEPTION_EXECUTE_HANDLER) { pa[0] = 0; }
+                if (!pw[0] && !pa[0]) continue;
+                wsprintfA(line, "[com] VSTR %s[%02d] a%d wide=\"%s\" ansi=\"%s\"\r\n",
+                          g_mapTag[m], s, k + 1, pw, pa);
+                Emit(line);
+            }
+        }
+    }
+}
+
+// Wrap every code slot of the object's vtable.
+static void InstallSlotMap(const char* tag, void* obj) {
+    if (!obj || g_mapUsed >= kMaxMaps) return;
+
+    unsigned int vt = 0;
+    __try { vt = *reinterpret_cast<unsigned int*>(obj); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { vt = 0; }
+    if (!vt) { Emit("[com] VT FAIL: null vtable\r\n"); return; }
+
+    // Same table created twice (the two FileSystem objects) -> instrument once.
+    for (int m = 0; m < g_mapUsed; ++m) {
+        if (g_mapVt[m] == vt) return;
+    }
+
+    const int m = g_mapUsed;
+    g_mapTag[m] = tag;
+    g_mapVt[m] = vt;
+
+    int n = 0;
+    for (; n < kMaxSlots; ++n) {
+        unsigned int fn = 0;
+        __try { fn = reinterpret_cast<unsigned int*>(vt)[n]; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { fn = 0; }
+        if (!fn || !IsExec(fn)) break;
+        g_mapOrig[m][n] = fn;
+        g_mapCnt[m][n] = 0;
+    }
+    g_mapN[m] = n;
+    if (!n) { Emit("[com] VT FAIL: no code slots\r\n"); return; }
+
+    DWORD old = 0;
+    unsigned int* p = reinterpret_cast<unsigned int*>(vt);
+    if (!VirtualProtect(p, static_cast<SIZE_T>(n) * 4, PAGE_READWRITE, &old)) {
+        char line[160];
+        wsprintfA(line, "[com] VT FAIL: VirtualProtect err=%u\r\n", GetLastError());
+        Emit(line);
+        return;
+    }
+    int armed = 0;
+    for (int s = 0; s < n; ++s) {
+        void* stub = GenStub(m, s);
+        if (!stub) continue;
+        p[s] = reinterpret_cast<unsigned int>(stub);
+        ++armed;
+    }
+    DWORD tmp = 0;
+    VirtualProtect(p, static_cast<SIZE_T>(n) * 4, old, &tmp);
+
+    ++g_mapUsed;
+
+    char line[200];
+    wsprintfA(line, "[com] VT %s vt=%08X slots=%d armed=%d (counter stubs)\r\n",
+              tag, vt, n, armed);
+    Emit(line);
+}
+
+static void InstallSlotMapsFor(const char* tag, void* obj) {
+    if (!g_on || !tag) return;
+    InstallSlotMap(tag, obj);
+
+    // One watcher thread, created from game code (never from DllMain) so it is
+    // safe: it only reads counters and writes to OutputDebugString.
+    if (InterlockedCompareExchange(&g_statsThread, 1, 0) == 0) {
+        HANDLE h = CreateThread(0, 0, StatsThreadProc, 0, 0, 0);
+        if (h) CloseHandle(h);
+        else InterlockedExchange(&g_statsThread, 0);
+    }
 }
 
 } // namespace ComProbe
