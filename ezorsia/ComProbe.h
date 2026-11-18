@@ -25,6 +25,8 @@
 // installs. No exe / WZ / server change.
 
 #include <windows.h>
+#include <intrin.h>
+#include <string.h>
 
 namespace ComProbe {
 
@@ -81,7 +83,20 @@ inline void DumpName(const char* tag, const void* p) {
     Emit(line);
 }
 
-// Dump up to 64 vtable slots, marking which ones actually land in PCOM's .text.
+// R90 fix: the first run proved the implementations are NOT in PCOM.dll -- the
+// objects come from ResMan.dll (base 0x51000000) and NameSpace.dll (0x50800000),
+// so a PCOM-only range check printed nothing but "--". Detect executable pages
+// through VirtualQuery instead, which is base-independent.
+inline bool IsExec(unsigned int a) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!a) return false;
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(a), &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
+    return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ |
+                           PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+
+// Dump the vtable head until the NULL terminator (ResMan ends at [13], the
+// NameSpace/FileSystem tables at [47]) capped at 24 slots to stay readable.
 inline void DumpVtable(const char* tag, void* obj) {
     char line[192];
     if (!obj) {
@@ -89,30 +104,33 @@ inline void DumpVtable(const char* tag, void* obj) {
         Emit(line);
         return;
     }
-    unsigned int base = PcomBase();
-    unsigned int lo = base ? base + 0x1000u : 0u;
-    unsigned int hi = lo ? lo + 0x11E4Au : 0u;
-
     unsigned int vt = 0;
     __try { vt = *reinterpret_cast<unsigned int*>(obj); }
     __except (EXCEPTION_EXECUTE_HANDLER) { vt = 0; }
 
-    wsprintfA(line, "[com] %s this=%08X vt=%08X pcom=%08X text=[%08X,%08X)\r\n",
-              tag, reinterpret_cast<unsigned int>(obj), vt, base, lo, hi);
+    wsprintfA(line, "[com] %s this=%08X vt=%08X\r\n",
+              tag, reinterpret_cast<unsigned int>(obj), vt);
     Emit(line);
-    if (!vt || !lo) return;
+    if (!vt) return;
 
-    int miss = 0;
-    for (int i = 0; i < 64 && miss < 3; ++i) {
+    for (int i = 0; i < 24; ++i) {
         unsigned int fn = 0;
         __try { fn = reinterpret_cast<unsigned int*>(vt)[i]; }
         __except (EXCEPTION_EXECUTE_HANDLER) { fn = 0; }
-        const bool ok = (fn >= lo && fn < hi);
-        wsprintfA(line, "[com]   [%02d]=%08X %s\r\n", i, fn, ok ? "OK" : "--");
+        if (!fn) {
+            wsprintfA(line, "[com]   [%02d]=00000000 (end)\r\n", i);
+            Emit(line);
+            break;
+        }
+        wsprintfA(line, "[com]   [%02d]=%08X %s\r\n", i, fn, IsExec(fn) ? "code" : "??");
         Emit(line);
-        if (!ok) ++miss;
+        if (!IsExec(fn)) break;
     }
 }
+
+// R91 forward declaration: OnCreate installs the GetObject trace once the
+// NameSpace object exists (definition further down).
+inline void InstallGetObjectHook();
 
 // Called from the three AutoTypes.h lambdas AFTER the original wrapper ran.
 // pHolder is [ebp+0xc] i.e. the address of the out variable.
@@ -138,6 +156,186 @@ inline void OnCreate(const char* tag, const void* a0, const void* pHolder) {
     wsprintfA(line, "[com] globals g_rm[BF14E8]=%08X g_root[BF14E0]=%08X\r\n",
               *reinterpret_cast<unsigned int*>(0x00BF14E8),
               *reinterpret_cast<unsigned int*>(0x00BF14E0));
+    Emit(line);
+
+    // R91: the NameSpace object is alive from here on, so its vtable slot can be
+    // redirected (see InstallGetObjectHook).
+    if (strcmp(tag, "NameSpace") == 0) InstallGetObjectHook();
+}
+
+// ============================================================================
+// R91 - NameSpace::GetObject trace
+//
+// The R90 log pinned the runtime vtables, and both DLLs are NO-ASLR, so the
+// tables could be decoded offline straight from the files:
+//
+//   NameSpace.dll vtable @ 0x50817150 (47 slots)
+//     [00] QI  [01] AddRef  [02] Release
+//     [03]..[09]  MI thunks:  sub dword ptr [esp+4],0x1c ; jmp real
+//     [10] = 0x50801DE1  <-- GetObject
+//
+// 0x50801DE1 was disassembled byte by byte:
+//   mov ax,[esi] ; cmp ax,0x2f('/') ; cmp ax,0x5c('\')   -> leading separator skip
+//   cmp [ebp+0x10],0 ; mov eax,0x80004003 (E_POINTER)     -> out param required
+//   0x50801F78: mov eax,[ebp-0x14] ; mov ecx,[ebp+0x10] ; mov [ecx],eax
+//   0x50801FD1: ret 0xc
+// i.e. HRESULT __stdcall (this, const wchar_t* path, void** out).
+//
+// WHY A VTABLE PATCH AND NOT A DETOURS HOOK: the entry begins with
+//   mov eax,<scopetable> ; call __EH_prolog
+// A Detours trampoline would replay that call with a different return address,
+// corrupting the SEH scope chain. Patching only the vtable slot touches zero
+// code bytes and cannot break the prolog.
+//
+// Everything below is read-only apart from the four-byte slot write.
+// ============================================================================
+
+typedef HRESULT(__stdcall* tNsGetObject)(void* self, const wchar_t* path, void** out);
+
+static tNsGetObject  g_nsGoOrig = 0;
+static volatile LONG g_nsGoInstalled = 0;
+static volatile LONG g_nsGoTotal = 0;
+
+static const int kSeenCap = 800;
+static unsigned int g_seenKey[kSeenCap];
+static int g_seenNext = 0;
+static bool g_seenReady = false;
+static CRITICAL_SECTION g_seenCs;
+
+inline bool SeenOnce(unsigned int key) {
+    bool fresh = true;
+    if (!g_seenReady) return true;
+    EnterCriticalSection(&g_seenCs);
+    for (int i = 0; i < kSeenCap; ++i) {
+        if (g_seenKey[i] == key) { fresh = false; break; }
+    }
+    if (fresh) {
+        if (g_seenNext >= kSeenCap) g_seenNext = 0;
+        g_seenKey[g_seenNext++] = key;
+    }
+    LeaveCriticalSection(&g_seenCs);
+    return fresh;
+}
+
+// Wide -> printable ASCII. WZ paths are pure ASCII, so a byte-narrowing copy is
+// enough and keeps the log readable in DebugView.
+inline void WideToAscii(const wchar_t* w, char* out, int cap) {
+    int i = 0;
+    if (!w) { out[0] = 0; return; }
+    for (; w[i] && i < cap - 1; ++i) {
+        unsigned short c = static_cast<unsigned short>(w[i]);
+        out[i] = (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '.';
+    }
+    out[i] = 0;
+}
+
+// R91 budgets. Kept separate on purpose: an ordinary budget shared with the
+// boot-time String.wz / Map.wz scan would be exhausted long before the player
+// enters a map, and the skill reads we actually want would never be logged.
+static volatile LONG g_cEmitSkill = 0;   // path mentions Skill
+static volatile LONG g_cEmitLt = 0;      // path reads an attack-box field
+static volatile LONG g_cEmitOther = 0;   // other .img / level traffic
+
+enum { kCapSkill = 800, kCapLt = 300, kCapOther = 400 };
+
+// Classify a path. 0 = ignore, 1 = other, 2 = skill, 3 = attack-box field.
+inline int Classify(const char* s) {
+    if (strstr(s, "/lt") || strstr(s, "\\lt") || strstr(s, "/rb") || strstr(s, "\\rb")) return 3;
+    if (strstr(s, "Skill") || strstr(s, "skill")) return 2;
+    if (strstr(s, ".img") || strstr(s, "level")) return 1;
+    return 0;
+}
+
+inline HRESULT __stdcall NsGetObjectHooked(void* self, const wchar_t* path, void** out) {
+    InterlockedIncrement(&g_nsGoTotal);
+    void* caller = _ReturnAddress();
+    HRESULT hr = g_nsGoOrig ? g_nsGoOrig(self, path, out) : E_FAIL;
+    if (!g_on || !path) return hr;
+
+    char ps[200];
+    WideToAscii(path, ps, sizeof(ps));
+    if (!ps[0]) return hr;
+
+    const int cls = Classify(ps);
+    if (!cls) return hr;
+
+    unsigned int key = 2166136261u;
+    for (int i = 0; ps[i] && i < 190; ++i) {
+        key ^= static_cast<unsigned char>(ps[i]);
+        key *= 16777619u;
+    }
+    key ^= reinterpret_cast<unsigned int>(caller);
+    if (!SeenOnce(key)) return hr;
+
+    volatile LONG* pCounter = &g_cEmitOther;
+    LONG cap = kCapOther;
+    if (cls == 3)      { pCounter = &g_cEmitLt;    cap = kCapLt; }
+    else if (cls == 2) { pCounter = &g_cEmitSkill; cap = kCapSkill; }
+    if (InterlockedIncrement(pCounter) > cap) return hr;
+
+    void* obj = 0;
+    __try { obj = out ? *out : 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { obj = 0; }
+    unsigned int vt = 0;
+    __try { if (obj) vt = *reinterpret_cast<unsigned int*>(obj); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { vt = 0; }
+
+    char line[360];
+    wsprintfA(line, "[com] GOBJ k=%d c=%08X hr=%08X path=\"%s\" out=%08X vt=%08X\r\n",
+              cls, reinterpret_cast<unsigned int>(caller), static_cast<unsigned int>(hr),
+              ps, reinterpret_cast<unsigned int>(obj), vt);
+    Emit(line);
+    return hr;
+}
+
+inline void InstallGetObjectHook() {
+    if (!g_on) return;
+    if (InterlockedCompareExchange(&g_nsGoInstalled, 1, 0) != 0) return;
+
+    if (!g_seenReady) {
+        for (int i = 0; i < kSeenCap; ++i) g_seenKey[i] = 0;
+        InitializeCriticalSection(&g_seenCs);
+        g_seenReady = true;
+    }
+
+    char line[240];
+    HMODULE h = GetModuleHandleA("NameSpace.dll");
+    if (!h) { Emit("[com] GOBJ FAIL: NameSpace.dll not loaded\r\n"); return; }
+
+    // ImageBase is 0x50800000 with DllCharacteristics=0; deriving from the real
+    // module handle keeps the RVA valid even if the loader relocated it.
+    unsigned int base = reinterpret_cast<unsigned int>(h);
+    unsigned int vtAddr = base + 0x17150u;
+    unsigned int slot = vtAddr + 0x28u;              // [10]
+    unsigned int* pSlot = reinterpret_cast<unsigned int*>(slot);
+
+    unsigned int orig = 0;
+    __try { orig = *pSlot; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { orig = 0; }
+
+    // Refuse to patch if the slot is not the function we disassembled: a wrong
+    // target here would redirect every WZ lookup of the run.
+    unsigned int expect = base + 0x1DE1u;
+    if (orig != expect) {
+        wsprintfA(line, "[com] GOBJ FAIL: slot=%08X orig=%08X expect=%08X (layout changed)\r\n",
+                  slot, orig, expect);
+        Emit(line);
+        return;
+    }
+
+    DWORD old = 0;
+    if (!VirtualProtect(pSlot, 4, PAGE_READWRITE, &old)) {
+        wsprintfA(line, "[com] GOBJ FAIL: VirtualProtect err=%u\r\n", GetLastError());
+        Emit(line);
+        return;
+    }
+    g_nsGoOrig = reinterpret_cast<tNsGetObject>(orig);
+    *pSlot = reinterpret_cast<unsigned int>(&NsGetObjectHooked);
+    DWORD tmp = 0;
+    VirtualProtect(pSlot, 4, old, &tmp);
+
+    wsprintfA(line, "[com] GOBJ installed vt=%08X slot=%08X orig=%08X now=%08X\r\n",
+              vtAddr, slot, orig, reinterpret_cast<unsigned int>(&NsGetObjectHooked));
     Emit(line);
 }
 
