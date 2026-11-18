@@ -148,6 +148,21 @@ static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
 volatile long g_rushCaveTicks = 0;        // R71: cave execution counter (self-evidence)
 
+// R84: enqueue-point source diagnosis. MoveEnqueueCave is hung INSIDE 0x68a88d
+// (the function that serializes movement commands into the client prediction
+// queue) at 0x68a89b, and captures ecx=this plus the three stack args at the
+// moment of enqueue -- unlike R80 which reads the residual queue at send time.
+volatile unsigned int g_enqThis = 0;
+volatile unsigned int g_enqArg1 = 0;
+volatile unsigned int g_enqArg2 = 0;
+volatile unsigned int g_enqArg3 = 0;
+volatile long g_enqTicks = 0;
+// R84 B-point: 0x68a9d2 (right after `call 0x416563`) captures the decoded
+// value that is ADDED to the node coordinate -- this is where a WZ-derived
+// field (candidate: |lt.x|) gets applied to the predicted move.
+volatile int g_enqDecoded = 0;
+volatile long g_enqDecodeTicks = 0;
+
 static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
     if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
         return;
@@ -258,6 +273,39 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
               g_lastDashX, g_lastDashY, g_hasLastDash ? 1 : 0,
               size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
+
+    // R84: enqueue-point source evidence. Print the slot captured INSIDE
+    // 0x68a88d at the moment the move command was queued, plus the decoded
+    // value from 0x416563 that is added to the node coordinate (0x68a9d7
+    // `movsx ecx,[node+0x10]; add ecx,eax`). If |decoded| tracks |lt.x|
+    // (was 150, then 120, now 10/15) this is the application point where the
+    // WZ-derived rush field lands on the predicted move -- the "thing that
+    // reads lt and applies it to the last hit" the owner asked about.
+    if (dashCmd == 8 && s_rushHits <= 10) {
+        char el[256];
+        wsprintfA(el, "[rush] ENQ ticks=%ld dtick=%ld this=%08X a1=%08X a2=%08X a3=%08X dec=%d\r\n",
+                  g_enqTicks, g_enqDecodeTicks, g_enqThis, g_enqArg1,
+                  g_enqArg2, g_enqArg3, g_enqDecoded);
+        OutputDebugStringA(el);
+
+        // Dump the two non-scalar args as memory windows. a2/a3 are the
+        // `push ebx` values from the caller; a1 is `lea eax,[ebp-0x28]` (the
+        // move-command buffer whose [+0x10]-offset nodes 0x68a88d walks).
+        __try {
+            const unsigned int slots[3] = { g_enqArg1, g_enqArg2, g_enqArg3 };
+            for (int si = 0; si < 3; ++si) {
+                const unsigned int p = slots[si];
+                if (p <= 0x10000 || p >= 0x7FFFFFF0) continue;
+                const int* w = reinterpret_cast<const int*>(p);
+                char ml[240];
+                wsprintfA(ml, "[rush] ENQ a%d[%08X] +00=%d +04=%d +08=%d +0C=%d +10=%d +14=%d +18=%d +1C=%d\r\n",
+                          si + 1, p, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                OutputDebugStringA(ml);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            OutputDebugStringA("[rush] ENQ arg memory unreadable\r\n");
+        }
+    }
 
     // R77: dump the 9-byte packet header (d+2..d+10) as raw bytes + i16 words.
     // Static: this header is filled from this+0x30/0x48/0x60/0x78 via fild/fstp
@@ -434,12 +482,58 @@ extern "C" __declspec(naked) void RushActorSaveCave(void) {
     }
 }
 
+// R84 A-point: inside 0x68a88d (movement-command enqueue). ecx=this; the
+// three stdcall args sit at [ebp+8]/[+0xc]/[+0x10] (SEH frame already built by
+// the 0xa60b98 prologue at 0x68a892). Capture, then replay the 6 overwritten
+// bytes `xor edx,edx; push esi; push edi; mov ebx,ecx`, resume at 0x68a8a1.
+extern "C" __declspec(naked) void MoveEnqueueCave(void) {
+    __asm {
+        pushfd
+        inc  g_enqTicks
+        mov  eax, [ebp + 0x10]        ; arg3 (caller push ebx @0x9cbb66)
+        mov  g_enqArg3, eax
+        mov  eax, [ebp + 0x0C]        ; arg2 (caller push ebx @0x9cbb67)
+        mov  g_enqArg2, eax
+        mov  eax, [ebp + 0x08]        ; arg1 (caller push eax=&[ebp-0x28] @0x9cbb6b)
+        mov  g_enqArg1, eax
+        mov  g_enqThis, ecx
+        popfd
+        xor  edx, edx                 ; replay @0x68a89b
+        push esi                      ; replay @0x68a89d
+        push edi                      ; replay @0x68a89e
+        mov  ebx, ecx                 ; replay @0x68a89f
+        mov  eax, 0x0068A8A1
+        jmp  eax
+    }
+}
+
+// R84 B-point: right after `call 0x416563` in 0x68a88d. EAX holds the decoded
+// value that 0x68a9d7 adds to the node coordinate (`movsx ecx,[node+0x10];
+// add ecx,eax`). Capture EAX, replay the 5 overwritten bytes
+// `pop ecx; pop ecx; mov ecx,[ebp-0x14]`, resume at 0x68a9d7.
+extern "C" __declspec(naked) void MoveDecodeCave(void) {
+    __asm {
+        pushfd
+        inc  g_enqDecodeTicks
+        mov  g_enqDecoded, eax
+        popfd
+        pop  ecx                      ; replay @0x68a9d2
+        pop  ecx                      ; replay @0x68a9d3
+        mov  ecx, [ebp - 0x14]        ; replay @0x68a9d4
+        mov  eax, 0x0068A9D7
+        jmp  eax
+    }
+}
+
 void RushProbeSetImpl(bool enable) {
     g_rushProbe = enable ? 1 : 0;
     if (enable) {
         InterlockedExchange(&s_rushSamples, 0);
         InterlockedExchange(&s_rushHits, 0);
         Memory::CodeCave(&RushActorSaveCave, 0x009CB9A2, 6);   // R72: real send func 0x9cb992
+        // R84: enqueue-point source caves (pure observation).
+        Memory::CodeCave(&MoveEnqueueCave, 0x0068A89B, 6);     // this + 3 args
+        Memory::CodeCave(&MoveDecodeCave, 0x0068A9D2, 5);      // 0x416563 decoded value
     }
 }
 
