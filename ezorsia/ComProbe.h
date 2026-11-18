@@ -236,7 +236,28 @@ static volatile LONG g_cEmitSkill = 0;   // path mentions Skill
 static volatile LONG g_cEmitLt = 0;      // path reads an attack-box field
 static volatile LONG g_cEmitOther = 0;   // other .img / level traffic
 
-enum { kCapSkill = 800, kCapLt = 300, kCapOther = 400 };
+enum { kCapSkill = 800, kCapLt = 300, kCapOther = 400, kCapAny = 80 };
+
+// R91b: when a run produces no matches we are blind -- we cannot tell "hook not
+// installed" from "hook installed but the paths use other keywords". So the
+// first kCapAny unmatched paths are dumped raw in BOTH encodings, plus a
+// periodic summary line proving the hook is alive.
+static volatile LONG g_cEmitAny = 0;
+
+inline void AnsiRaw(const void* p, char* out, int cap) {
+    int i = 0;
+    const char* s = reinterpret_cast<const char*>(p);
+    out[0] = 0;
+    if (!s) return;
+    for (; i < cap - 1; ++i) {
+        char c = 0;
+        __try { c = s[i]; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+        if (!c) break;
+        out[i] = (c >= 0x20 && c < 0x7F) ? c : '.';
+    }
+    out[i] = 0;
+}
 
 // Classify a path. 0 = ignore, 1 = other, 2 = skill, 3 = attack-box field.
 inline int Classify(const char* s) {
@@ -247,17 +268,39 @@ inline int Classify(const char* s) {
 }
 
 inline HRESULT __stdcall NsGetObjectHooked(void* self, const wchar_t* path, void** out) {
-    InterlockedIncrement(&g_nsGoTotal);
+    const LONG n = InterlockedIncrement(&g_nsGoTotal);
     void* caller = _ReturnAddress();
     HRESULT hr = g_nsGoOrig ? g_nsGoOrig(self, path, out) : E_FAIL;
-    if (!g_on || !path) return hr;
+    if (!g_on) return hr;
+
+    if ((n % 500) == 0) {
+        char sum[220];
+        wsprintfA(sum, "[com] GOBJSUM n=%d any=%d skill=%d lt=%d other=%d\r\n",
+                  n, g_cEmitAny, g_cEmitSkill, g_cEmitLt, g_cEmitOther);
+        Emit(sum);
+    }
+    if (!path) return hr;
 
     char ps[200];
     WideToAscii(path, ps, sizeof(ps));
     if (!ps[0]) return hr;
 
     const int cls = Classify(ps);
-    if (!cls) return hr;
+
+    // Unmatched traffic: keep the first kCapAny samples raw so a run still tells
+    // us what the real paths look like. ansi vs wide side by side exposes an
+    // encoding mismatch (a narrow path read as wide shows up as "S.k.i.l.l").
+    if (cls == 0) {
+        if (InterlockedIncrement(&g_cEmitAny) <= kCapAny) {
+            char pa[200];
+            char line[440];
+            AnsiRaw(path, pa, sizeof(pa));
+            wsprintfA(line, "[com] GOBJANY c=%08X wide=\"%s\" ansi=\"%s\"\r\n",
+                      reinterpret_cast<unsigned int>(caller), ps, pa);
+            Emit(line);
+        }
+        return hr;
+    }
 
     unsigned int key = 2166136261u;
     for (int i = 0; ps[i] && i < 190; ++i) {

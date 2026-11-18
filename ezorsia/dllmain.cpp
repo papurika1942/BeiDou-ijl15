@@ -291,6 +291,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			// PcCreateObject hooks further down, because the WZ namespace is
 			// mounted immediately after those hooks go live. Inert by default.
 			ComProbe::SetOn(reader.GetInteger("optional", "comProbe", 0) != 0);
+			// R91b: say out loud whether the probe is armed. Without this line an
+			// empty [com] log is ambiguous -- it could mean "config not replaced"
+			// or "hook never installed", and chasing the wrong one costs a run.
+			ComProbe::Emit(ComProbe::IsOn()
+				? "[com] probe ARMED (comProbe=1)\r\n"
+				: "[com] probe disarmed (comProbe missing or 0)\r\n");
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
