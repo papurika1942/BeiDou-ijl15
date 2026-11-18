@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <cstring>
+#include <intrin.h>
 
 namespace {
 constexpr WORD kOpcodeSelectChar = 0x0013;
@@ -134,7 +135,7 @@ static long g_rushProbe = 0;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 
-static void ProbeRushPacket(const COutPacket* packet) {
+static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
         return;
     }
@@ -167,6 +168,8 @@ static void ProbeRushPacket(const COutPacket* packet) {
     unsigned char cmdCount = 0;
     int dashCmd = -1;
     short dashX = 0, dashY = 0;
+    short startX = 0, startY = 0;
+    bool gotStart = false;
     for (unsigned char i = 0; i < numCommands && pos < size; ++i) {
         const unsigned char cmd = d[pos++];
         if (cmdCount < 40) cmds[cmdCount++] = cmd;
@@ -180,6 +183,11 @@ static void ProbeRushPacket(const COutPacket* packet) {
             // 7/8/9 segment payload = 9 bytes (x,y,xwobble,ywobble,newstate).
             pos += 9;
         } else if (cmd == 0 || cmd == 5 || cmd == 17) {
+            if (!gotStart && pos + 4 <= size) {
+                startX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
+                startY = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+                gotStart = true;
+            }
             pos += 13;   // x,y,xwob,ywob,fh,newstate,duration
         } else if (cmd == 1 || cmd == 2 || cmd == 6 || cmd == 12 || cmd == 13
                    || cmd == 16 || cmd == 18 || cmd == 19 || cmd == 20 || cmd == 22) {
@@ -206,8 +214,9 @@ static void ProbeRushPacket(const COutPacket* packet) {
         wsprintfA(tmp, "%u,", cmds[i]);
         strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
     }
-    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d size=%lu\r\n",
-              opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY, size);
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d from=%d,%d x=%d y=%d dx=%d size=%lu caller=%08X\r\n",
+              opcode, numCommands, tick, cmdStr, dashCmd, startX, startY,
+              dashX, dashY, dashX - startX, size, callerVA);
     OutputDebugStringA(line);
 }
 
@@ -220,7 +229,9 @@ void RushProbeSetImpl(bool enable) {
 }
 
 static void __fastcall SendPacket_Hook(void* pThis, void* edx, COutPacket* packet) {
-    ProbeRushPacket(packet);
+    // _ReturnAddress is the site inside the trampoline-caller that invoked
+    // SendPacket; that call site identifies which code path built this move.
+    ProbeRushPacket(packet, static_cast<unsigned int>(reinterpret_cast<size_t>(_ReturnAddress())));
     RewriteSelectCharMacList(packet);
     g_SendPacket(pThis, edx, packet);
 }
