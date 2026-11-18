@@ -239,8 +239,31 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
             wsprintfA(al, "[rush] FIELDS this=%08X +20=%d +40=%d +60=%d +78=%d +258=%d\r\n",
                       actor, p[8], p[16], p[24], p[30], p[150]);
             OutputDebugStringA(al);
+
+            // R73: the R72 static guess (this+0x60/+0x78) reads garbage, so
+            // stop guessing. Scan this very object for the EXACT endpoint the
+            // current packet carries (dashX/dashY from this packet). Whichever
+            // offset holds it is the real local-coordinate slot. Check int32
+            // AND double; bounded to 0x800 bytes / 24 hits to stay log-safe.
+            const unsigned char* base = reinterpret_cast<const unsigned char*>(actor);
+            char sl[176];
+            int hits = 0;
+            for (unsigned int off = 0; off + 8 <= 0x800 && hits < 24; off += 4) {
+                const int iv = *reinterpret_cast<const int*>(base + off);
+                const double dv = *reinterpret_cast<const double*>(base + off);
+                if (iv == static_cast<int>(dashX) || iv == static_cast<int>(dashY) ||
+                    dv == static_cast<double>(dashX) || dv == static_cast<double>(dashY)) {
+                    wsprintfA(sl, "[rush] HIT off=+%03X i=%d d=%.3f want=%d,%d\r\n",
+                              off, iv, dv, static_cast<int>(dashX), static_cast<int>(dashY));
+                    OutputDebugStringA(sl);
+                    ++hits;
+                }
+            }
+            if (hits == 0) {
+                OutputDebugStringA("[rush] HIT none +0..+7F8 (this is not the coord object)\r\n");
+            }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            OutputDebugStringA("[rush] FIELDS unreadable\r\n");
+            OutputDebugStringA("[rush] FIELDS/HIT unreadable\r\n");
         }
     }
 }
