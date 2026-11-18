@@ -317,11 +317,20 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
                 }
             }
         }
-        // Cache the ORIGINAL endpoint of THIS dash (before any rewrite) as the
-        // origin for the next dash. Kept even when the switch is off, so the
-        // first on-dash already has a valid origin.
-        g_lastDashX = dashX;
-        g_lastDashY = dashY;
+        // R78: cache where the actor ACTUALLY lands after this dash. When the
+        // switch rewrites packet+local back to origin, the actor stays at
+        // origin -- caching the raw endpoint instead makes the NEXT dash's
+        // origin one step ahead of the real position (+150 drift per dash).
+        // When off / rewrite skipped, the actor really is at the endpoint, so
+        // cache that. Maintained even with the switch off so the first on-dash
+        // already has a valid origin.
+        if (g_rushNoRush != 0 && plausible && dashXOff != 0) {
+            g_lastDashX = originX;   // rolled back: actor sits at origin
+            g_lastDashY = originY;
+        } else {
+            g_lastDashX = dashX;     // no rewrite: actor sits at endpoint
+            g_lastDashY = dashY;
+        }
         g_hasLastDash = true;
     }
 
