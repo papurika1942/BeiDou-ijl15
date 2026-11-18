@@ -287,6 +287,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
+			// R90: PCOM create-object probe. Must be armed BEFORE the
+			// PcCreateObject hooks further down, because the WZ namespace is
+			// mounted immediately after those hooks go live. Inert by default.
+			ComProbe::SetOn(reader.GetInteger("optional", "comProbe", 0) != 0);
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);

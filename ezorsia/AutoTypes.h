@@ -1,5 +1,6 @@
 #pragma once
 #include "MapleClientCollectionTypes/ZXString.h"
+#include "ComProbe.h"   // R90: PCOM create-object probe (inert unless comProbe=1)
 typedef void(__fastcall* _CWndCreateWnd_t)(void* pThis, void* edx, int nLeft, int nTop, int nWidth, int nHeight, int z, int bScreenCoord, void* esi, int bSetFocus);
 static auto _CWndCreateWnd = reinterpret_cast<_CWndCreateWnd_t>(0x009DE4D2); //thanks you teto for helping me on this learning journey
 static _CWndCreateWnd_t _CWndCreateWnd_Hook = [](void* pThis, void* edx, int nLeft, int nTop, int nWidth, int nHeight, int z, int bScreenCoord, void* esi, int bSetFocus)
@@ -36,6 +37,7 @@ static auto _PcCreateObject_IWzResMan = reinterpret_cast<_PcCreateObject_IWzResM
 static _PcCreateObject_IWzResMan_t _PcCreateObject_IWzResMan_Hook = [](const wchar_t* sUOL, void* pObj, void* pUnkOuters) {
 //-> void {_PcCreateObject_IWzResMan(sUOL, pObj, pUnkOuter); //remove -> part and redefine to replace parts of execution code proper
 	_PcCreateObject_IWzResMan(sUOL, pObj, pUnkOuter);
+	ComProbe::OnCreate("ResMan", sUOL, pObj);   // R90: arg1 = &out, *(void**)arg1 = object
 };
 
 typedef void(__cdecl* _PcCreateObject_IWzNameSpace_t)(const wchar_t* sUOL, void* pObj, void* pUnkOuter);
@@ -43,6 +45,7 @@ static auto _PcCreateObject_IWzNameSpace = reinterpret_cast<_PcCreateObject_IWzN
 static _PcCreateObject_IWzNameSpace_t _PcCreateObject_IWzNameSpace_Hook = [](const wchar_t* sUOL, void* pObj, void* pUnkOuters) {
 //-> void {_PcCreateObject_IWzNameSpace(sUOL, pObj, pUnkOuter);
 	_PcCreateObject_IWzNameSpace(sUOL, pObj, pUnkOuter);
+	ComProbe::OnCreate("NameSpace", sUOL, pObj);   // R90
 };
 
 typedef void(__cdecl* _PcCreateObject_IWzFileSystem_t)(const wchar_t* sUOL, void* pObj, void* pUnkOuter);
@@ -50,6 +53,7 @@ static auto _PcCreateObject_IWzFileSystem = reinterpret_cast<_PcCreateObject_IWz
 static _PcCreateObject_IWzFileSystem_t _PcCreateObject_IWzFileSystem_Hook = [](const wchar_t* sUOL, void* pObj, void* pUnkOuters) {
 //-> void {_PcCreateObject_IWzFileSystem(sUOL, pObj, pUnkOuter);
 	_PcCreateObject_IWzFileSystem(sUOL, pObj, pUnkOuter);
+	ComProbe::OnCreate("FileSystem", sUOL, pObj);   // R90
  };
 
 typedef void(__cdecl* _CWvsApp__Dir_BackSlashToSlash_t)(char* sDir);
