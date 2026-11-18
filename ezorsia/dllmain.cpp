@@ -235,6 +235,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 	switch (ul_reason_for_call) {
 	case DLL_PROCESS_ATTACH:
 	{
+		// R92b: unconditional banner, independent of config parsing. If DebugView
+		// does not show this line the dll under test is NOT this build (or the
+		// capture started too late), and every other conclusion from the run is
+		// void. Costs one line per process.
+		OutputDebugStringA("[com] ==== dll attach " __DATE__ " " __TIME__ " ====\r\n");
 		//CreateConsole();	//console for devs, use this to log stuff if you want
 		INIReader reader("config.ini");
 		if (reader.ParseError() == 0) {
@@ -295,8 +300,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			// empty [com] log is ambiguous -- it could mean "config not replaced"
 			// or "hook never installed", and chasing the wrong one costs a run.
 			ComProbe::Emit(ComProbe::IsOn()
-				? "[com] probe ARMED (comProbe=1)\r\n"
-				: "[com] probe disarmed (comProbe missing or 0)\r\n");
+				? "[com] R92 build " __DATE__ " " __TIME__ " probe ARMED (comProbe=1)\r\n"
+				: "[com] R92 build " __DATE__ " " __TIME__ " probe disarmed (comProbe missing or 0)\r\n");
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
@@ -324,9 +329,20 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		Hook_CreateMutexA(true); //multiclient //ty darter, angel, and alias!
 		HookCreateWindowExA(true); //default ezorsia
 		HookGetModuleFileName(true); //default ezorsia
-		HookPcCreateObject_IWzResMan(true);
-		HookPcCreateObject_IWzNameSpace(true);
-		HookPcCreateObject_IWzFileSystem(true);
+		// R92b: Detours attach results. A silent attach failure used to look
+		// exactly like "the client never creates these objects", which cost two
+		// runs. Report them while we still have the probe armed.
+		{
+			const bool hResMan = HookPcCreateObject_IWzResMan(true);
+			const bool hNameSpace = HookPcCreateObject_IWzNameSpace(true);
+			const bool hFileSystem = HookPcCreateObject_IWzFileSystem(true);
+			if (ComProbe::IsOn()) {
+				char hookLine[160];
+				wsprintfA(hookLine, "[com] hooks ResMan=%d NameSpace=%d FileSystem=%d\r\n",
+					hResMan ? 1 : 0, hNameSpace ? 1 : 0, hFileSystem ? 1 : 0);
+				ComProbe::Emit(hookLine);
+			}
+		}
 		HookCWvsApp__Dir_BackSlashToSlash(true);
 		HookCWvsApp__Dir_upDir(true);
 		Hookbstr_ctor(true);
