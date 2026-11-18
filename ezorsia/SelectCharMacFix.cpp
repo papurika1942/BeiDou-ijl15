@@ -135,6 +135,7 @@ static long g_rushProbe = 0;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
+volatile long g_rushCaveTicks = 0;        // R71: cave execution counter (self-evidence)
 
 static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
@@ -207,7 +208,7 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     if (InterlockedIncrement(&s_rushHits) > 60) {
         return;          // hard cap so the log stays readable
     }
-    char line[256];
+    char line[320];
     char cmdStr[121];
     cmdStr[0] = 0;
     for (unsigned char i = 0; i < cmdCount; ++i) {
@@ -215,23 +216,31 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
         wsprintfA(tmp, "%u,", cmds[i]);
         strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
     }
-    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d from=%d,%d x=%d y=%d dx=%d size=%lu caller=%08X\r\n",
-              opcode, numCommands, tick, cmdStr, dashCmd, startX, startY,
-              dashX, dashY, dashX - startX, size, callerVA);
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d size=%lu caller=%08X ctick=%ld\r\n",
+              opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY,
+              size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
 
-    // R70: dump the move sender's object fields so we can identify which
-    // offset holds the local coordinate that jumps +/-150 on Assassinate.
+    // R71: unconditional self-evidence. Previously the ACTOR line was gated
+    // by `actor > 0x10000`, so a cave that never stored ecx produced silence.
+    // Now always print the raw pointer and the cave tick count, so one run
+    // distinguishes: cave never ran (ticks=0) / cave ran but ecx=0 / valid.
+    {
+        char hl[128];
+        wsprintfA(hl, "[rush] ACTOR raw=%08X ctick=%ld\r\n",
+                  g_rushActorThis, g_rushCaveTicks);
+        OutputDebugStringA(hl);
+    }
     const unsigned int actor = g_rushActorThis;
     if (actor > 0x10000 && actor < 0x7FFFFFF0) {
         __try {
             const int* p = reinterpret_cast<const int*>(actor);
             char al[192];
-            wsprintfA(al, "[rush] ACTOR this=%08X +20=%d +40=%d +60=%d +78=%d +258=%d\r\n",
+            wsprintfA(al, "[rush] FIELDS this=%08X +20=%d +40=%d +60=%d +78=%d +258=%d\r\n",
                       actor, p[8], p[16], p[24], p[30], p[150]);
             OutputDebugStringA(al);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            OutputDebugStringA("[rush] ACTOR unreadable\r\n");
+            OutputDebugStringA("[rush] FIELDS unreadable\r\n");
         }
     }
 }
@@ -243,6 +252,7 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
 // ecx/push ebx) and resumes at 0x9C896A; ecx is untouched by the save.
 extern "C" __declspec(naked) void RushActorSaveCave(void) {
     __asm {
+        inc  g_rushCaveTicks          ; R71: self-evidence - cave actually ran
         mov  g_rushActorThis, ecx
         push ebp
         mov  ebp, esp
