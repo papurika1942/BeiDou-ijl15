@@ -133,6 +133,11 @@ static bool RewriteSelectCharMacList(COutPacket* packet) {
 // ---------------------------------------------------------------------------
 static long g_rushProbe = 0;
 static long g_rushNoRush = 0;             // R74: 0=off; 1=cancel assassinate dash
+// R75: op=0x29 carries NO pre-dash start (sx==x proven on-server). Capture the
+// local coord (this+0x1E4/0x1E8) at EVERY movement packet; the value latched
+// before a dash packet is the last known pre-rush position. Pure observation.
+static short g_prevLocalX = 0, g_prevLocalY = 0;
+static bool  g_hasPrevLocal = false;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
@@ -149,6 +154,26 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
     }
     const unsigned short opcode = ReadU16(d);
     const unsigned int tick = GetTickCount();
+
+    // R75: capture the actor's live coordinate at EVERY movement packet.
+    // px/py below is the value latched at the PREVIOUS packet; for a dash
+    // packet that is the last known pre-rush position (this+0x1E4 is already
+    // the endpoint by the time we see the dash). Pure observation, no writes.
+    const short prevX = g_prevLocalX;
+    const short prevY = g_prevLocalY;
+    const bool  hadPrev = g_hasPrevLocal;
+    if (opcode == 0x29) {
+        const unsigned int act = g_rushActorThis;
+        if (act > 0x10000 && act < 0x7FFFFFF0) {
+            __try {
+                const int* lp = reinterpret_cast<const int*>(act);
+                g_prevLocalX = static_cast<short>(lp[0x1E4 / 4]);
+                g_prevLocalY = static_cast<short>(lp[0x1E8 / 4]);
+                g_hasPrevLocal = true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+        }
+    }
 
     // Body starts at d+11: 2-byte opcode + 9-byte header, then numCommands.
     const unsigned long bodyPos = 11;
@@ -221,43 +246,54 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
         wsprintfA(tmp, "%u,", cmds[i]);
         strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
     }
-    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d sx=%d sy=%d gotS=%d size=%lu caller=%08X ctick=%ld\r\n",
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d sx=%d sy=%d gotS=%d px=%d py=%d hasP=%d size=%lu caller=%08X ctick=%ld\r\n",
               opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY,
-              startX, startY, gotStart ? 1 : 0, size, callerVA, g_rushCaveTicks);
+              startX, startY, gotStart ? 1 : 0,
+              prevX, prevY, hadPrev ? 1 : 0, size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
 
-    // R74 scheme B (source-level): cancel the Assassinate dash. The dash x/y
-    // equals the actor's live coordinate (this+0x1E4/0x1E8, proven by R73 HIT).
-    // To avoid a rubber-band, BOTH sides must agree: rewrite the dash endpoint
-    // in the outgoing packet back to the segment start (cmd 0/5/17) AND roll
-    // the local authoritative coordinate back to that same start. Only cmd==8
-    // (assassinate) qualifies; walking/teleport segments are untouched.
+    // R75 scheme B (source-level): cancel the Assassinate dash.
+    // R74 used sx (cmd 0/5/17) as the origin, but on-server sx==x was proven:
+    // that segment carries the SAME endpoint, so rolling back to it is a no-op.
+    // The real pre-rush origin is the local coordinate latched at the previous
+    // movement packet (px/py). Only act when a plausible origin exists:
+    //   - hadPrev, and the endpoint differs from px/py, and
+    //   - the delta is a modest dash step (<= 512 px), so a stale latch from a
+    //     long gap cannot teleport the player.
+    // BOTH sides must agree: rewrite the dash endpoint in the packet AND the
+    // local authoritative coordinate to the same origin => no rubber-band.
     // Default g_rushNoRush=0 => pure observation, zero gameplay change.
-    if (g_rushNoRush != 0 && dashCmd == 8 && gotStart && startXOff != 0 && dashXOff != 0) {
-        const unsigned int actor = g_rushActorThis;
-        int* local = reinterpret_cast<int*>(actor);
-        const int localBeforeX = (actor > 0x10000 && actor < 0x7FFFFFF0) ? local[0x1E4 / 4] : 0;
-        const int localBeforeY = (actor > 0x10000 && actor < 0x7FFFFFF0) ? local[0x1E8 / 4] : 0;
+    if (g_rushNoRush != 0 && dashCmd == 8 && hadPrev && dashXOff != 0) {
+        const int dx = static_cast<int>(dashX) - static_cast<int>(prevX);
+        const int dy = static_cast<int>(dashY) - static_cast<int>(prevY);
+        const bool plausible = (dx != 0 || dy != 0)
+                            && dx >= -512 && dx <= 512 && dy >= -512 && dy <= 512;
         char nl[256];
-        wsprintfA(nl, "[rush] NORUSH dash=%d,%d -> %d,%d localB=%d,%d offs=%lu/%lu\r\n",
-                  dashX, dashY, startX, startY, localBeforeX, localBeforeY,
-                  dashXOff, startXOff);
+        wsprintfA(nl, "[rush] NORUSH dash=%d,%d origin=%d,%d dx=%d dy=%d plausible=%d off=%lu\r\n",
+                  dashX, dashY, prevX, prevY, dx, dy, plausible ? 1 : 0, dashXOff);
         OutputDebugStringA(nl);
+        if (plausible) {
+            // Rewrite packet dash endpoint = latched origin (both x and y).
+            WriteU16(const_cast<unsigned char*>(d) + dashXOff, static_cast<unsigned short>(prevX));
+            WriteU16(const_cast<unsigned char*>(d) + dashXOff + 2, static_cast<unsigned short>(prevY));
 
-        // Rewrite packet dash endpoint = start endpoint (both x and y).
-        WriteU16(const_cast<unsigned char*>(d) + dashXOff, static_cast<unsigned short>(startX));
-        WriteU16(const_cast<unsigned char*>(d) + dashXOff + 2, static_cast<unsigned short>(startY));
-
-        // Roll local coordinate back so client and server agree (no rubber-band).
-        if (actor > 0x10000 && actor < 0x7FFFFFF0) {
-            __try {
-                local[0x1E4 / 4] = static_cast<int>(startX);
-                local[0x1E8 / 4] = static_cast<int>(startY);
-                char al2[160];
-                wsprintfA(al2, "[rush] NORUSH localNow=%d,%d\r\n", local[0x1E4 / 4], local[0x1E8 / 4]);
-                OutputDebugStringA(al2);
-            } __except (EXCEPTION_EXECUTE_HANDLER) {
-                OutputDebugStringA("[rush] NORUSH local write FAILED\r\n");
+            // Roll local coordinate back to the same origin so client/server agree.
+            const unsigned int actor = g_rushActorThis;
+            if (actor > 0x10000 && actor < 0x7FFFFFF0) {
+                __try {
+                    int* local = reinterpret_cast<int*>(actor);
+                    local[0x1E4 / 4] = static_cast<int>(prevX);
+                    local[0x1E8 / 4] = static_cast<int>(prevY);
+                    // Re-latch so the next packet starts from the rolled-back origin.
+                    g_prevLocalX = prevX;
+                    g_prevLocalY = prevY;
+                    char al2[160];
+                    wsprintfA(al2, "[rush] NORUSH localNow=%d,%d\r\n",
+                              local[0x1E4 / 4], local[0x1E8 / 4]);
+                    OutputDebugStringA(al2);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    OutputDebugStringA("[rush] NORUSH local write FAILED\r\n");
+                }
             }
         }
     }
