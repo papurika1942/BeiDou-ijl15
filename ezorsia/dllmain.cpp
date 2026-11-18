@@ -385,8 +385,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
 		SetRushNoRush(g_assassinNoRush);
-		// R95: 4221001 per-row X accumulation (0x00981112). Off unless a key asks.
-		AssassinLunge::Install(g_assassinLungeProbe != 0, g_assassinNoLunge != 0);
+		// R96: four-point probe on the multi-row attack builder. Always installed
+		// (observation only); assassinNoLunge=1 additionally skips the 4221001
+		// per-row X accumulation. assassinLungeProbe is kept for config compat.
+		AssassinLunge::Install(g_assassinNoLunge != 0);
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);
