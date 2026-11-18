@@ -245,21 +245,29 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     }
 }
 
-// R70: capture the move-packet sender's `this` at 0x9C8964 (thiscall/ecx).
-// Disassembly: esi = this+0x20; coords written back at [esi+0x40]/[esi+0x58]
-// == this+0x60/0x78; [this+0x258] selects the move branch (3/4 = special).
-// Cave re-emits the 6 overwritten bytes (push ebp/mov ebp,esp/push ecx/push
-// ecx/push ebx) and resumes at 0x9C896A; ecx is untouched by the save.
+// R72: FIX hook point. R70 hung this cave at 0x9C8964 believing it was the
+// move-packet sender's entry; it is NOT - 0x9C8964 belongs to function
+// 0x9c857e, while the actual send call (0x9cbb81 call 0x49637b, caller
+// 0x9CBB86) lives in a DIFFERENT function 0x9cb992 (12.8KB away), whose entry
+// uses an SEH prologue that R70's func-boundary tool missed. Result: cave
+// never ran (ctick=0).
+// Real function 0x9cb992 layout (verified by capstone dump):
+//   0x9cb9a0  mov edi, ecx             ; edi = this (character object)
+//   0x9cb9a2  lea ecx, [edi+0x1ac]     ; <-- clean 6-byte window for the cave
+//   0x9cb9c5  lea esi, [edi+0x20]      ; esi = coord struct = this+0x20
+//   [esi+0x40]=this+0x60 write x ; [esi+0x58]=this+0x78 write y
+//   [edi+0x258] selects move branch (3/4 = special).
+// New cave overwrites the 6-byte lea @0x9cb9a2 (after SEH prologue, edi=this
+// ready), saves edi, re-emits the lea, resumes at 0x9cb9a8. pushfd/popfd keep
+// EFLAGS bit-identical so no downstream branch is disturbed.
 extern "C" __declspec(naked) void RushActorSaveCave(void) {
     __asm {
+        pushfd
         inc  g_rushCaveTicks          ; R71: self-evidence - cave actually ran
-        mov  g_rushActorThis, ecx
-        push ebp
-        mov  ebp, esp
-        push ecx
-        push ecx
-        push ebx
-        mov  eax, 0x009C896A
+        mov  g_rushActorThis, edi     ; edi = this @0x9cb9a0
+        popfd
+        lea  ecx, [edi + 0x1ac]       ; replay original 6 bytes @0x9cb9a2
+        mov  eax, 0x009CB9A8
         jmp  eax
     }
 }
@@ -269,7 +277,7 @@ void RushProbeSetImpl(bool enable) {
     if (enable) {
         InterlockedExchange(&s_rushSamples, 0);
         InterlockedExchange(&s_rushHits, 0);
-        Memory::CodeCave(&RushActorSaveCave, 0x009C8964, 6);
+        Memory::CodeCave(&RushActorSaveCave, 0x009CB9A2, 6);   // R72: real send func 0x9cb992
     }
 }
 
