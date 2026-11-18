@@ -9,6 +9,7 @@
 #include "HpMpAlert.h"
 #include "SelectCharMacFix.h"
 #include "CombatDamage.h"
+#include "AssassinLunge.h"
 #include "fusion_tier.h"
 #pragma comment(lib, "ws2_32.lib")
 
@@ -147,6 +148,11 @@ static int g_assassinRushProbe = 0;
 // R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
 // rewriting the packet endpoint + local coordinate back to the segment start.
 static int g_assassinNoRush = 0;
+// R95: client-side candidate for the same dash. assassinLungeProbe=1 only logs
+// the per-row X accumulation at 0x00981112; assassinNoLunge=1 also skips it.
+// Both default off, both verify the target bytes before writing.
+static int g_assassinLungeProbe = 0;
+static int g_assassinNoLunge = 0;
 // R42 (ZiMo v2 native patches): all four are gameplay-changing exe byte
 // patches lifted from ZiMo ijl15.dll 0x10011820. They are OFF by default so a
 // merged dll + stock config stays bit-identical to the R41 baseline. Every
@@ -292,6 +298,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
+			g_assassinLungeProbe = reader.GetInteger("optional", "assassinLungeProbe", 0);
+			g_assassinNoLunge = reader.GetInteger("optional", "assassinNoLunge", 0);
 			// R90: PCOM create-object probe. Must be armed BEFORE the
 			// PcCreateObject hooks further down, because the WZ namespace is
 			// mounted immediately after those hooks go live. Inert by default.
@@ -377,6 +385,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
 		SetRushNoRush(g_assassinNoRush);
+		// R95: 4221001 per-row X accumulation (0x00981112). Off unless a key asks.
+		AssassinLunge::Install(g_assassinLungeProbe != 0, g_assassinNoLunge != 0);
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);
