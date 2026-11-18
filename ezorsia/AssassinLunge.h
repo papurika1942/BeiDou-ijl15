@@ -1,4 +1,21 @@
 #pragma once
+// ============================================================================
+// RETIRED in R99. NOT INCLUDED BY dllmain.cpp AND MUST NOT BE RE-ENABLED.
+//
+// R98 post-mortem: this scheme crashed the client on landing within 18 writes.
+//   1. the `edi` taken from 0x009CB9A2 is NOT the player object
+//      (this+0x1E4 read as the constant 2, this+0x1E8 as 0x90B9),
+//   2. every reported EIP resolved to `mov [reg+0x40],eax` inside number /
+//      string formatting helpers, not a coordinate writer,
+//   3. EXCEPTION_CONTINUE_EXECUTION was returned without setting RF, so the
+//      trapped `mov` was replayed forever, and all 52 process threads were
+//      given data breakpoints, so the render thread entered the VEH on every
+//      write (black screen) and `OutputDebugStringA` ran inside an exception
+//      context.
+// The header is kept only as a record of the dead end. See
+// `base-hooks/暗杀专项-全探索总览-20261118.md` §3.2 for the full list.
+// ============================================================================
+//
 // R97 - stop guessing which code path "should" run. Ask the CPU instead.
 //
 // R96 result (live): A/B/C stayed at zero while D fired 60/60, so the multi-row
