@@ -118,10 +118,116 @@ static bool RewriteSelectCharMacList(COutPacket* packet) {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// R68 rush probe: log client movement packets (opcode 0x29) so we can see
+// whether the Assassinate final blow emits a command=8 (dash) segment and what
+// coordinates it carries. Pure observer: never rewrites the packet.
+//
+// v083 movement packet body (server-side AbstractMovementPacketHandler):
+//   [u16 opcode=0x29][9 bytes header][u8 numCommands]
+//   per command: [u8 command][segment payload]
+//     command 8 (assassinate) => xpos i16, ypos i16, xwobble i16, ywobble i16, newstate u8
+// We only log packets that actually contain command 7/8/9 (assaulter /
+// assassinate / rush), plus a bounded sample of every opcode for alignment.
+// ---------------------------------------------------------------------------
+static long g_rushProbe = 0;
+static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
+static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
+
+static void ProbeRushPacket(const COutPacket* packet) {
+    if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
+        return;
+    }
+    const unsigned char* d = packet->Data;
+    const unsigned long size = packet->Size;
+    if (size < 12) {
+        return;
+    }
+    const unsigned short opcode = ReadU16(d);
+    const unsigned int tick = GetTickCount();
+
+    // Body starts at d+11: 2-byte opcode + 9-byte header, then numCommands.
+    const unsigned long bodyPos = 11;
+    const unsigned char numCommands = d[bodyPos];
+    if (numCommands == 0 || numCommands > 40) {
+        // Bounded opcode sample so an unexpected opcode can still be discovered.
+        if (opcode != 0x29 && InterlockedIncrement(&s_rushSamples) <= 40) {
+            char line[128];
+            wsprintfA(line, "[rush] SAMPLE op=%04X size=%lu t=%u\r\n",
+                      opcode, size, tick);
+            OutputDebugStringA(line);
+        }
+        return;
+    }
+
+    // Walk segments; only emit when a dash-like command (7/8/9) is present.
+    unsigned long pos = bodyPos + 1;
+    bool hasDash = false;
+    unsigned char cmds[40];
+    unsigned char cmdCount = 0;
+    int dashCmd = -1;
+    short dashX = 0, dashY = 0;
+    for (unsigned char i = 0; i < numCommands && pos < size; ++i) {
+        const unsigned char cmd = d[pos++];
+        if (cmdCount < 40) cmds[cmdCount++] = cmd;
+        if (cmd == 8 || cmd == 7 || cmd == 9) {
+            hasDash = true;
+            dashCmd = cmd;
+            if (pos + 8 <= size) {
+                dashX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
+                dashY = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+            }
+            // 7/8/9 segment payload = 9 bytes (x,y,xwobble,ywobble,newstate).
+            pos += 9;
+        } else if (cmd == 0 || cmd == 5 || cmd == 17) {
+            pos += 13;   // x,y,xwob,ywob,fh,newstate,duration
+        } else if (cmd == 1 || cmd == 2 || cmd == 6 || cmd == 12 || cmd == 13
+                   || cmd == 16 || cmd == 18 || cmd == 19 || cmd == 20 || cmd == 22) {
+            pos += 7;    // relative: x,y (4) + newstate (1) + duration (2)
+        } else if (cmd == 3 || cmd == 4 || cmd == 11 || cmd == 14) {
+            pos += 9;    // teleport / chair / jump-down: x,y,xwob,ywob,newstate
+        } else if (cmd == 10) {
+            pos += 1;    // change equip
+        } else {
+            break;       // unknown command: stop walking, keep the header info
+        }
+    }
+    if (!hasDash) {
+        return;
+    }
+    if (InterlockedIncrement(&s_rushHits) > 60) {
+        return;          // hard cap so the log stays readable
+    }
+    char line[256];
+    char cmdStr[121];
+    cmdStr[0] = 0;
+    for (unsigned char i = 0; i < cmdCount; ++i) {
+        char tmp[8];
+        wsprintfA(tmp, "%u,", cmds[i]);
+        strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
+    }
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d size=%lu\r\n",
+              opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY, size);
+    OutputDebugStringA(line);
+}
+
+void RushProbeSetImpl(bool enable) {
+    g_rushProbe = enable ? 1 : 0;
+    if (enable) {
+        InterlockedExchange(&s_rushSamples, 0);
+        InterlockedExchange(&s_rushHits, 0);
+    }
+}
+
 static void __fastcall SendPacket_Hook(void* pThis, void* edx, COutPacket* packet) {
+    ProbeRushPacket(packet);
     RewriteSelectCharMacList(packet);
     g_SendPacket(pThis, edx, packet);
 }
+}
+
+void SetRushProbe(bool enable) {
+    RushProbeSetImpl(enable);
 }
 
 void HookSelectCharMacFix(bool enable) {
