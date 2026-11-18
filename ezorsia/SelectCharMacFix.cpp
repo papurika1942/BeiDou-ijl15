@@ -132,12 +132,13 @@ static bool RewriteSelectCharMacList(COutPacket* packet) {
 // assassinate / rush), plus a bounded sample of every opcode for alignment.
 // ---------------------------------------------------------------------------
 static long g_rushProbe = 0;
+static long g_rushNoRush = 0;             // R74: 0=off; 1=cancel assassinate dash
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
 volatile long g_rushCaveTicks = 0;        // R71: cave execution counter (self-evidence)
 
-static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
+static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
     if (g_rushProbe == 0 || packet == nullptr || packet->Data == nullptr) {
         return;
     }
@@ -172,6 +173,8 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
     short dashX = 0, dashY = 0;
     short startX = 0, startY = 0;
     bool gotStart = false;
+    unsigned long dashXOff = 0;    // R74: byte offset of dash x in the packet
+    unsigned long startXOff = 0;   // R74: byte offset of start x (cmd 0/5/17)
     for (unsigned char i = 0; i < numCommands && pos < size; ++i) {
         const unsigned char cmd = d[pos++];
         if (cmdCount < 40) cmds[cmdCount++] = cmd;
@@ -179,6 +182,7 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
             hasDash = true;
             dashCmd = cmd;
             if (pos + 8 <= size) {
+                dashXOff = pos;
                 dashX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
                 dashY = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
             }
@@ -186,6 +190,7 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
             pos += 9;
         } else if (cmd == 0 || cmd == 5 || cmd == 17) {
             if (!gotStart && pos + 4 <= size) {
+                startXOff = pos;
                 startX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
                 startY = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
                 gotStart = true;
@@ -216,10 +221,46 @@ static void ProbeRushPacket(const COutPacket* packet, unsigned int callerVA) {
         wsprintfA(tmp, "%u,", cmds[i]);
         strncat_s(cmdStr, sizeof(cmdStr), tmp, _TRUNCATE);
     }
-    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d size=%lu caller=%08X ctick=%ld\r\n",
+    wsprintfA(line, "[rush] MOVE op=%04X n=%u t=%u cmds=%s dash=%d x=%d y=%d sx=%d sy=%d gotS=%d size=%lu caller=%08X ctick=%ld\r\n",
               opcode, numCommands, tick, cmdStr, dashCmd, dashX, dashY,
-              size, callerVA, g_rushCaveTicks);
+              startX, startY, gotStart ? 1 : 0, size, callerVA, g_rushCaveTicks);
     OutputDebugStringA(line);
+
+    // R74 scheme B (source-level): cancel the Assassinate dash. The dash x/y
+    // equals the actor's live coordinate (this+0x1E4/0x1E8, proven by R73 HIT).
+    // To avoid a rubber-band, BOTH sides must agree: rewrite the dash endpoint
+    // in the outgoing packet back to the segment start (cmd 0/5/17) AND roll
+    // the local authoritative coordinate back to that same start. Only cmd==8
+    // (assassinate) qualifies; walking/teleport segments are untouched.
+    // Default g_rushNoRush=0 => pure observation, zero gameplay change.
+    if (g_rushNoRush != 0 && dashCmd == 8 && gotStart && startXOff != 0 && dashXOff != 0) {
+        const unsigned int actor = g_rushActorThis;
+        int* local = reinterpret_cast<int*>(actor);
+        const int localBeforeX = (actor > 0x10000 && actor < 0x7FFFFFF0) ? local[0x1E4 / 4] : 0;
+        const int localBeforeY = (actor > 0x10000 && actor < 0x7FFFFFF0) ? local[0x1E8 / 4] : 0;
+        char nl[256];
+        wsprintfA(nl, "[rush] NORUSH dash=%d,%d -> %d,%d localB=%d,%d offs=%lu/%lu\r\n",
+                  dashX, dashY, startX, startY, localBeforeX, localBeforeY,
+                  dashXOff, startXOff);
+        OutputDebugStringA(nl);
+
+        // Rewrite packet dash endpoint = start endpoint (both x and y).
+        WriteU16(const_cast<unsigned char*>(d) + dashXOff, static_cast<unsigned short>(startX));
+        WriteU16(const_cast<unsigned char*>(d) + dashXOff + 2, static_cast<unsigned short>(startY));
+
+        // Roll local coordinate back so client and server agree (no rubber-band).
+        if (actor > 0x10000 && actor < 0x7FFFFFF0) {
+            __try {
+                local[0x1E4 / 4] = static_cast<int>(startX);
+                local[0x1E8 / 4] = static_cast<int>(startY);
+                char al2[160];
+                wsprintfA(al2, "[rush] NORUSH localNow=%d,%d\r\n", local[0x1E4 / 4], local[0x1E8 / 4]);
+                OutputDebugStringA(al2);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                OutputDebugStringA("[rush] NORUSH local write FAILED\r\n");
+            }
+        }
+    }
 
     // R71: unconditional self-evidence. Previously the ACTOR line was gated
     // by `actor > 0x10000`, so a cave that never stored ecx produced silence.
@@ -315,6 +356,10 @@ static void __fastcall SendPacket_Hook(void* pThis, void* edx, COutPacket* packe
 
 void SetRushProbe(bool enable) {
     RushProbeSetImpl(enable);
+}
+
+void SetRushNoRush(int enable) {
+    g_rushNoRush = enable ? 1 : 0;
 }
 
 void HookSelectCharMacFix(bool enable) {

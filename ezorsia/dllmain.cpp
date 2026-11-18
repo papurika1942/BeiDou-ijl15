@@ -144,6 +144,9 @@ static int g_skillBufProbe = 0;
 static int g_assassinNative = 1;
 // R68 rush probe: log command=8 dash segments in client movement packets.
 static int g_assassinRushProbe = 0;
+// R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
+// rewriting the packet endpoint + local coordinate back to the segment start.
+static int g_assassinNoRush = 0;
 // R42 (ZiMo v2 native patches): all four are gameplay-changing exe byte
 // patches lifted from ZiMo ijl15.dll 0x10011820. They are OFF by default so a
 // merged dll + stock config stays bit-identical to the R41 baseline. Every
@@ -283,6 +286,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
+			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
@@ -346,6 +350,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 #endif
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
+		SetRushNoRush(g_assassinNoRush);
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);
