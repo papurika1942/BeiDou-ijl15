@@ -552,22 +552,25 @@ static bool ProbeBytesMatch(unsigned int va, const unsigned char* exp, int n) {
 }
 
 static void ProbeNodeWords(const char* tag, const void* node, const void* queue, int extra) {
-    if (InterlockedIncrement(&s_nodeWLogged) > 300) return;
+    if (InterlockedIncrement(&s_nodeWLogged) > 1500) return;
     __try {
         const int n = reinterpret_cast<int>(node);
         const int q = reinterpret_cast<int>(queue);
         int cnt = -1, w = 0, acc = -1, gate = -1;
-        if (n) {
+        if (n > 0x10000) {
             cnt = *reinterpret_cast<const short*>(n + 0x0C);
             w   = *reinterpret_cast<const short*>(n + 0x10);
         }
-        if (q) {
+        if (q > 0x10000) {
             acc  = *reinterpret_cast<const int*>(q + 0x5C);
             gate = *reinterpret_cast<const int*>(q + 0x40);
         }
+        // NOTE: wsprintfA has no '%+d' flag - it prints the literal "+d" and
+        // leaves every following argument unconsumed, which is exactly what the
+        // first capture showed (all 300 lines identical garbage).
         char line[256];
         wsprintfA(line,
-                  "[rush] %s node=%08X cnt=%d w=%+d acc=%d gate40=%08X v=%+d\r\n",
+                  "[rush] %s node=%08X cnt=%d w=%d acc=%d gate40=%08X v=%d\r\n",
                   tag, n, cnt, w, acc, gate, extra);
         OutputDebugStringA(line);
 
@@ -588,10 +591,10 @@ extern "C" void MoveNodeProbe(const void* node, const void* queue) {
     ProbeNodeWords("N1", node, queue, 0);
 }
 
-extern "C" void MoveNode2Probe(const void* node, int decoded) {
+extern "C" void MoveNode2Probe(const void* node, int decoded, const void* queue) {
     if (g_rushProbe == 0) return;
     InterlockedIncrement(&g_nodeW2Ticks);
-    ProbeNodeWords("N2", node, nullptr, decoded);
+    ProbeNodeWords("N2", node, queue, decoded);
 }
 
 // 0x68a8ce: overwrite 7 bytes (movsx ecx,[eax+0x10] / add [ebx+0x5c],ecx),
@@ -600,8 +603,8 @@ extern "C" __declspec(naked) void MoveNodeCave(void) {
     __asm {
         pushfd
         pushad
-        push eax                      ; node
-        push ebx                      ; queue object
+        push ebx                      ; 2nd arg (right-most pushes first)
+        push eax                      ; 1st arg: node
         call MoveNodeProbe
         add  esp, 8
         popad
@@ -620,10 +623,11 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
     __asm {
         pushfd
         pushad
-        push ecx                      ; node ([ebp-0x14])
-        push eax                      ; decoded value from 0x416563
+        push ebx                      ; 3rd arg: queue object (still this at 0x68a9d7)
+        push eax                      ; 2nd arg: decoded value from 0x416563
+        push ecx                      ; 1st arg: node ([ebp-0x14])
         call MoveNode2Probe
-        add  esp, 8
+        add  esp, 12
         popad
         popfd
         movsx ecx, word ptr [ecx + 0x10]
