@@ -593,6 +593,12 @@ extern "C" __declspec(naked) void MoveDecodeCave(void) {
 volatile long g_nodeWTicks = 0;
 volatile long g_nodeW2Ticks = 0;
 static volatile long s_nodeWLogged = 0;
+static int s_cmdLines = 0;               // R111a: sample the command struct only a few times
+// R111a: incremented by the 0x68a9b6 clamp cave. The N2 line prints it, and N2
+// sits 0x1C bytes downstream in the SAME iteration, so "cc stays 0 while N2
+// prints" proves the clamp cave is not running (not installed / wrong site).
+volatile long g_clampCalls = 0;
+volatile int g_dashClampOn = 0;          // R111 clamp: 1 = rewrite, 0 = log only
 
 static bool ProbeBytesMatch(unsigned int va, const unsigned char* exp, int n) {
     __try {
@@ -609,7 +615,14 @@ static void ProbeNodeWords(const char* tag, const void* node, const void* queue,
         const int n = reinterpret_cast<int>(node);
         const int q = reinterpret_cast<int>(queue);
         int cnt = -1, w = 0, w2 = 0, w3 = 0, w4 = 0, acc = -1, gate = -1;
+        int ty = -1, ex = 0, ey = 0;
         if (n > 0x10000) {
+            // R111a: node is the move-path ELEMENT, and +0 is its type byte
+            // (0x68a922 does `cmp byte [esi],0`). Printing type/x/y is what
+            // tells us whether a type-3 element ever reaches this loop at all.
+            ty  = *reinterpret_cast<const unsigned char*>(n);
+            ex  = *reinterpret_cast<const short*>(n + 0x02);
+            ey  = *reinterpret_cast<const short*>(n + 0x04);
             cnt = *reinterpret_cast<const short*>(n + 0x0C);
             w   = *reinterpret_cast<const short*>(n + 0x10);
             w2  = *reinterpret_cast<const short*>(n + 0x12);
@@ -624,15 +637,25 @@ static void ProbeNodeWords(const char* tag, const void* node, const void* queue,
         // leaves every following argument unconsumed, which is exactly what the
         // first capture showed (all 300 lines identical garbage).
         char line[256];
+        // R111a: site is the first byte of the clamp hook (must be 0xE9 once it
+        // is armed) and mode is the parsed assassinateDashClamp. N2 runs in the
+        // same loop as the clamp cave, so if site!=E9 while N2 prints, the
+        // clamp simply was not installed -- no need for the startup log.
+        const unsigned int site = *reinterpret_cast<const unsigned char*>(0x0068A9B6);
         wsprintfA(line,
-                  "[rush] %s t=%u node=%08X cnt=%d w=%d w2=%d w3=%d w4=%d acc=%d gate=%08X v=%d\r\n",
-                  tag, static_cast<unsigned>(GetTickCount()), n, cnt, w, w2, w3, w4, acc, gate, extra);
+                  "[rush] %s t=%u node=%08X ty=%d x=%d y=%d cnt=%d w=%d acc=%d gate=%08X v=%d cc=%d site=%02X mode=%d\r\n",
+                  tag, static_cast<unsigned>(GetTickCount()), n, ty, ex, ey,
+                  cnt, w, acc, gate, extra,
+                  static_cast<int>(g_clampCalls), site, static_cast<int>(g_dashClampOn));
         OutputDebugStringA(line);
 
         // Raw command struct (arg1 of 0x68a88d, latched at 0x68a89b) - first 32B.
+        // R111a: the 2nd capture showed it carries no dash flag at all, so it is
+        // only sampled a few times now instead of on every element.
         const int a1 = static_cast<int>(g_enqArg1);
-        if (a1 > 0x10000) {
+        if (a1 > 0x10000 && s_cmdLines < 8) {
             const int* d = reinterpret_cast<const int*>(a1);
+            ++s_cmdLines;
             wsprintfA(line, "[rush] %s CMD %08X %08X %08X %08X %08X %08X %08X %08X\r\n",
                       tag, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
             OutputDebugStringA(line);
@@ -724,8 +747,6 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
 // replays -- sees the clamped coordinates. Clamping only the packet would make
 // the client and the server disagree, which is the 闪回 that killed R68~R79.
 // ---------------------------------------------------------------------------
-static volatile int g_dashClampOn = 0;     // 1 = actually rewrite, 0 = log only
-static volatile long s_clampSeen = 0;
 static volatile long s_clampHits = 0;
 static int s_prevX = 0;
 static int s_prevY = 0;
@@ -734,24 +755,39 @@ static int s_havePrev = 0;
 extern "C" void ClampSegElemImpl(const void* elem) {
     if (elem == 0) return;
     unsigned char* e = const_cast<unsigned char*>(static_cast<const unsigned char*>(elem));
+    const long n = InterlockedIncrement(&g_clampCalls);
     const int type = e[0];
     int x = *reinterpret_cast<const short*>(e + 2);
     int y = *reinterpret_cast<const short*>(e + 4);
     const int dx = s_havePrev ? (x - s_prevX) : 0;
     const int dy = s_havePrev ? (y - s_prevY) : 0;
 
+    // R111a: the first capture produced ZERO 'ELEM' lines even though the loop
+    // at 0x68a9b6 is entered on every element, so the previous version only
+    // logging type==3 could not tell "cave not armed" from "type 3 never
+    // reaches this loop". Log the first 300 elements unconditionally, then a
+    // heartbeat, so the next capture answers it outright.
+    if (n <= 300) {
+        char line[160];
+        wsprintfA(line, "[rush] E n=%d t=%d x=%d y=%d dx=%d dy=%d a=%02X c=%d w=%d %s\r\n",
+                  static_cast<int>(n), type, x, y, dx, dy,
+                  static_cast<int>(e[0x0A]),
+                  static_cast<int>(*reinterpret_cast<const short*>(e + 0x0C)),
+                  static_cast<int>(*reinterpret_cast<const short*>(e + 0x10)),
+                  (s_havePrev && type == 3) ? "T3" : "");
+        OutputDebugStringA(line);
+    } else if ((n % 400) == 0) {
+        char line[96];
+        wsprintfA(line, "[rush] E alive n=%d hits=%d\r\n",
+                  static_cast<int>(n), static_cast<int>(s_clampHits));
+        OutputDebugStringA(line);
+    }
+
     if (s_havePrev && type == 3) {
         // A forward lunge: horizontal, bounded, essentially flat. 法师传送 and
         // friends use the same element type, so the window is deliberately
         // narrow and every non-matching case is logged for review.
         const bool lunge = (dx >= 100 && dx <= 220 && dy >= -4 && dy <= 4);
-        if (InterlockedIncrement(&s_clampSeen) <= 200) {
-            char line[128];
-            wsprintfA(line, "[rush] ELEM t=%d dx=%d dy=%d %s\r\n",
-                      type, dx, dy,
-                      lunge ? (g_dashClampOn ? "CLAMP" : "LUNGE(dry)") : "skip");
-            OutputDebugStringA(line);
-        }
         if (lunge && g_dashClampOn) {
             *reinterpret_cast<short*>(e + 2) = static_cast<short>(s_prevX);
             *reinterpret_cast<short*>(e + 4) = static_cast<short>(s_prevY);
@@ -835,11 +871,15 @@ void SetRushProbe(bool enable) {
 void SetAssassinDashClamp(int mode) {
     g_dashClampOn = (mode == 0) ? 0 : 1;
     ClampSegElemReset();
-    InterlockedExchange(&s_clampSeen, 0);
+    InterlockedExchange(&g_clampCalls, 0);
     InterlockedExchange(&s_clampHits, 0);
     static const unsigned char kSeg[5] = { 0x6A, 0x06, 0x59, 0x8B, 0xF8 };
     if (!ProbeBytesMatch(0x0068A9B6, kSeg, 5)) {
-        OutputDebugStringA("[rush] ELEM site mismatch, dash clamp NOT installed\r\n");
+        const unsigned char* b = reinterpret_cast<const unsigned char*>(0x0068A9B6);
+        char line[128];
+        wsprintfA(line, "[rush] E site mismatch %02X %02X %02X %02X %02X, clamp NOT installed\r\n",
+                  b[0], b[1], b[2], b[3], b[4]);
+        OutputDebugStringA(line);
         return;
     }
     // Exactly 5 bytes of original code (push 6 / pop ecx / mov edi,eax), so the
@@ -847,8 +887,12 @@ void SetAssassinDashClamp(int mode) {
     // left untouched. No NOP padding needed.
     Memory::CodeCave(&MoveSegClampCave, 0x0068A9B6, 0);
     {
-        char line[96];
-        wsprintfA(line, "[rush] ELEM clamp armed mode=%d\r\n", mode);
+        // Read the site back: 0xE9 means the jmp really landed. Without this the
+        // capture cannot distinguish "not armed" from "armed but never reached".
+        const unsigned int now = *reinterpret_cast<const unsigned char*>(0x0068A9B6);
+        char line[128];
+        wsprintfA(line, "[rush] E armed mode=%d site=%02X -> %08X\r\n",
+                  mode, now, reinterpret_cast<unsigned int>(&MoveSegClampCave));
         OutputDebugStringA(line);
     }
 }
