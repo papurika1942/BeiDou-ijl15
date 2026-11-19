@@ -692,6 +692,103 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R111: assassinate final-hit lunge clamp (path element level).
+//
+// 0x68a88d is CMovePath::Flush(): it walks the recorded path elements, clones
+// each one (call 0x68b5a0 allocates a 24-byte element, then `rep movsd` copies
+// it) and finally serialises the clone list into the 0x29 packet. The element
+// layout, read straight off the instruction stream at 0x68a922..0x68a959, is:
+//
+//   +0x00  byte   command type  (0 = walk, 8 = dash marker, 3 = teleport)
+//   +0x02  short  x
+//   +0x04  short  y
+//   +0x06  short  x wobble
+//   +0x08  short  y wobble
+//   +0x0a  byte   stance / new state
+//   +0x0c  short  (compared against path+0x50)
+//   +0x10  short  duration-ish budget word
+//
+// 2026-11-19 capture (1400 lines, walking vs assassinate back to back) shows
+// the lunge is a *single* type-3 element of exactly +150 px, always emitted
+// right after a type-8 element and never present in a walking packet:
+//
+//   c0(676,-1825,d120) c8(676,-1825) c3(826,-1826) c0(826,...) c0(826,...)
+//
+// So the displacement carrier is the type-3 element, not node+0x10 (which is a
+// per-packet budget that always sums to 1080, in walking packets too).
+//
+// We hook 0x68a9b6, i.e. immediately before the clone, and rewrite the source
+// element in place, so every copy made during this flush -- the clone list that
+// gets serialised into the packet *and* whatever the local executor later
+// replays -- sees the clamped coordinates. Clamping only the packet would make
+// the client and the server disagree, which is the 闪回 that killed R68~R79.
+// ---------------------------------------------------------------------------
+static volatile int g_dashClampOn = 0;     // 1 = actually rewrite, 0 = log only
+static volatile long s_clampSeen = 0;
+static volatile long s_clampHits = 0;
+static int s_prevX = 0;
+static int s_prevY = 0;
+static int s_havePrev = 0;
+
+extern "C" void ClampSegElemImpl(const void* elem) {
+    if (elem == 0) return;
+    unsigned char* e = const_cast<unsigned char*>(static_cast<const unsigned char*>(elem));
+    const int type = e[0];
+    int x = *reinterpret_cast<const short*>(e + 2);
+    int y = *reinterpret_cast<const short*>(e + 4);
+    const int dx = s_havePrev ? (x - s_prevX) : 0;
+    const int dy = s_havePrev ? (y - s_prevY) : 0;
+
+    if (s_havePrev && type == 3) {
+        // A forward lunge: horizontal, bounded, essentially flat. 法师传送 and
+        // friends use the same element type, so the window is deliberately
+        // narrow and every non-matching case is logged for review.
+        const bool lunge = (dx >= 100 && dx <= 220 && dy >= -4 && dy <= 4);
+        if (InterlockedIncrement(&s_clampSeen) <= 200) {
+            char line[128];
+            wsprintfA(line, "[rush] ELEM t=%d dx=%d dy=%d %s\r\n",
+                      type, dx, dy,
+                      lunge ? (g_dashClampOn ? "CLAMP" : "LUNGE(dry)") : "skip");
+            OutputDebugStringA(line);
+        }
+        if (lunge && g_dashClampOn) {
+            *reinterpret_cast<short*>(e + 2) = static_cast<short>(s_prevX);
+            *reinterpret_cast<short*>(e + 4) = static_cast<short>(s_prevY);
+            x = s_prevX;
+            y = s_prevY;
+            InterlockedIncrement(&s_clampHits);
+        }
+    }
+    s_prevX = x;
+    s_prevY = y;
+    s_havePrev = 1;
+}
+
+extern "C" void ClampSegElemReset(void) {
+    s_havePrev = 0;
+}
+
+// 0x68a9b6: overwrite 5 bytes (push 6 / pop ecx / mov edi,eax), resume at
+// 0x68a9bb (rep movsd). esi = source element, eax = freshly allocated clone.
+// push imm32/ret only -- mov eax,imm would destroy the clone pointer.
+extern "C" __declspec(naked) void MoveSegClampCave(void) {
+    __asm {
+        pushfd
+        pushad
+        push esi                      ; 1st arg: source element
+        call ClampSegElemImpl
+        add  esp, 4
+        popad
+        popfd
+        push 6
+        pop  ecx
+        mov  edi, eax
+        push 0x0068A9BB
+        ret
+    }
+}
+
 void RushProbeSetImpl(bool enable) {
     g_rushProbe = enable ? 1 : 0;
     if (enable) {
@@ -731,6 +828,29 @@ static void __fastcall SendPacket_Hook(void* pThis, void* edx, COutPacket* packe
 
 void SetRushProbe(bool enable) {
     RushProbeSetImpl(enable);
+}
+
+// R111: independent of the probe switch -- this one changes behaviour, so it
+// has its own key and its own byte verification.
+void SetAssassinDashClamp(int mode) {
+    g_dashClampOn = (mode == 0) ? 0 : 1;
+    ClampSegElemReset();
+    InterlockedExchange(&s_clampSeen, 0);
+    InterlockedExchange(&s_clampHits, 0);
+    static const unsigned char kSeg[5] = { 0x6A, 0x06, 0x59, 0x8B, 0xF8 };
+    if (!ProbeBytesMatch(0x0068A9B6, kSeg, 5)) {
+        OutputDebugStringA("[rush] ELEM site mismatch, dash clamp NOT installed\r\n");
+        return;
+    }
+    // Exactly 5 bytes of original code (push 6 / pop ecx / mov edi,eax), so the
+    // 5-byte jmp replaces them one for one and the resume point 0x68a9bb is
+    // left untouched. No NOP padding needed.
+    Memory::CodeCave(&MoveSegClampCave, 0x0068A9B6, 0);
+    {
+        char line[96];
+        wsprintfA(line, "[rush] ELEM clamp armed mode=%d\r\n", mode);
+        OutputDebugStringA(line);
+    }
 }
 
 void SetRushNoRush(int enable) {

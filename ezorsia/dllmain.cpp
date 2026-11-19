@@ -144,6 +144,7 @@ static int g_skillBufProbe = 0;
 static int g_assassinNative = 1;
 // R68 rush probe: log command=8 dash segments in client movement packets.
 static int g_assassinRushProbe = 0;
+static int g_assassinDashClamp = 1;   // R111: 1 = clamp the 150px final-hit lunge
 // R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
 // rewriting the packet endpoint + local coordinate back to the segment start.
 static int g_assassinNoRush = 0;
@@ -510,6 +511,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
+			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
 			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
 			// R90: PCOM create-object probe. Must be armed BEFORE the
 			// PcCreateObject hooks further down, because the WZ namespace is
@@ -608,6 +610,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 #endif
 		HookSelectCharMacFix(true);
 		SetRushProbe(g_assassinRushProbe != 0);
+		SetAssassinDashClamp(g_assassinDashClamp);
 		SetRushNoRush(g_assassinNoRush);
 		// R99 baseline: the R95~R97 dash probes (multi-row builder cave, packet
 		// site cave, hardware write breakpoints) are gone. R97's Dr/VEH scheme
