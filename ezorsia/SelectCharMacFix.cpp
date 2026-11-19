@@ -477,8 +477,8 @@ extern "C" __declspec(naked) void RushActorSaveCave(void) {
         mov  g_rushActorThis, edi     ; edi = this @0x9cb9a0
         popfd
         lea  ecx, [edi + 0x1ac]       ; replay original 6 bytes @0x9cb9a2
-        mov  eax, 0x009CB9A8
-        jmp  eax
+        push 0x009CB9A8
+        ret
     }
 }
 
@@ -502,8 +502,8 @@ extern "C" __declspec(naked) void MoveEnqueueCave(void) {
         push esi                      ; replay @0x68a89d
         push edi                      ; replay @0x68a89e
         mov  ebx, ecx                 ; replay @0x68a89f
-        mov  eax, 0x0068A8A1
-        jmp  eax
+        push 0x0068A8A1
+        ret
     }
 }
 
@@ -520,8 +520,12 @@ extern "C" __declspec(naked) void MoveDecodeCave(void) {
         pop  ecx                      ; replay @0x68a9d2
         pop  ecx                      ; replay @0x68a9d3
         mov  ecx, [ebp - 0x14]        ; replay @0x68a9d4
-        mov  eax, 0x0068A9D7
-        jmp  eax
+        // NOTE: eax holds the value returned by call 0x416563 (the residual
+        // that 0x68a9db is about to add). "mov eax,imm / jmp eax" - the old
+        // form - destroyed it, so every probe-on run added 0x0068A9D7 into
+        // the encoder. push imm32 + ret jumps without touching any register.
+        push 0x0068A9D7
+        ret
     }
 }
 
@@ -556,10 +560,13 @@ static void ProbeNodeWords(const char* tag, const void* node, const void* queue,
     __try {
         const int n = reinterpret_cast<int>(node);
         const int q = reinterpret_cast<int>(queue);
-        int cnt = -1, w = 0, acc = -1, gate = -1;
+        int cnt = -1, w = 0, w2 = 0, w3 = 0, w4 = 0, acc = -1, gate = -1;
         if (n > 0x10000) {
             cnt = *reinterpret_cast<const short*>(n + 0x0C);
             w   = *reinterpret_cast<const short*>(n + 0x10);
+            w2  = *reinterpret_cast<const short*>(n + 0x12);
+            w3  = *reinterpret_cast<const short*>(n + 0x14);
+            w4  = *reinterpret_cast<const short*>(n + 0x16);
         }
         if (q > 0x10000) {
             acc  = *reinterpret_cast<const int*>(q + 0x5C);
@@ -570,8 +577,8 @@ static void ProbeNodeWords(const char* tag, const void* node, const void* queue,
         // first capture showed (all 300 lines identical garbage).
         char line[256];
         wsprintfA(line,
-                  "[rush] %s node=%08X cnt=%d w=%d acc=%d gate40=%08X v=%d\r\n",
-                  tag, n, cnt, w, acc, gate, extra);
+                  "[rush] %s t=%u node=%08X cnt=%d w=%d w2=%d w3=%d w4=%d acc=%d gate=%08X v=%d\r\n",
+                  tag, static_cast<unsigned>(GetTickCount()), n, cnt, w, w2, w3, w4, acc, gate, extra);
         OutputDebugStringA(line);
 
         // Raw command struct (arg1 of 0x68a88d, latched at 0x68a89b) - first 32B.
@@ -611,8 +618,8 @@ extern "C" __declspec(naked) void MoveNodeCave(void) {
         popfd
         movsx ecx, word ptr [eax + 0x10]
         add  [ebx + 0x5c], ecx
-        mov  eax, 0x0068A8D5
-        jmp  eax
+        push 0x0068A8D5          ; eax is the list node, 0x68a8d5 reads it
+        ret
     }
 }
 
@@ -632,8 +639,8 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
         popfd
         movsx ecx, word ptr [ecx + 0x10]
         add  ecx, eax
-        mov  eax, 0x0068A9DD
-        jmp  eax
+        push 0x0068A9DD
+        ret
     }
 }
 
