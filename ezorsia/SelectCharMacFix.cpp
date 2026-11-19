@@ -525,6 +525,114 @@ extern "C" __declspec(naked) void MoveDecodeCave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R109 probe: the DISPLACEMENT BODY itself.
+//
+// R84/R85 only ever captured the decoded value returned by `call 0x416563`
+// (which measured 0) and never printed `word [node+0x10]` - the actual word
+// array that is added into the prediction accumulator. Both application points
+// read that same field:
+//   0x68a8ce  movsx ecx, word [eax+0x10] ; add [ebx+0x5c], ecx   (7 bytes)
+//   0x68a9d7  movsx ecx, word [ecx+0x10] ; add ecx, eax          (6 bytes)
+// This probe prints it (plus node+0x0c, the accumulator, the gate at
+// [queue+0x40] and the raw command struct) and changes NOTHING: the original
+// instructions are replayed verbatim afterwards.
+// ---------------------------------------------------------------------------
+volatile long g_nodeWTicks = 0;
+volatile long g_nodeW2Ticks = 0;
+static volatile long s_nodeWLogged = 0;
+
+static bool ProbeBytesMatch(unsigned int va, const unsigned char* exp, int n) {
+    __try {
+        for (int i = 0; i < n; ++i) {
+            if (*reinterpret_cast<const unsigned char*>(va + i) != exp[i]) return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+static void ProbeNodeWords(const char* tag, const void* node, const void* queue, int extra) {
+    if (InterlockedIncrement(&s_nodeWLogged) > 300) return;
+    __try {
+        const int n = reinterpret_cast<int>(node);
+        const int q = reinterpret_cast<int>(queue);
+        int cnt = -1, w = 0, acc = -1, gate = -1;
+        if (n) {
+            cnt = *reinterpret_cast<const short*>(n + 0x0C);
+            w   = *reinterpret_cast<const short*>(n + 0x10);
+        }
+        if (q) {
+            acc  = *reinterpret_cast<const int*>(q + 0x5C);
+            gate = *reinterpret_cast<const int*>(q + 0x40);
+        }
+        char line[256];
+        wsprintfA(line,
+                  "[rush] %s node=%08X cnt=%d w=%+d acc=%d gate40=%08X v=%+d\r\n",
+                  tag, n, cnt, w, acc, gate, extra);
+        OutputDebugStringA(line);
+
+        // Raw command struct (arg1 of 0x68a88d, latched at 0x68a89b) - first 32B.
+        const int a1 = static_cast<int>(g_enqArg1);
+        if (a1 > 0x10000) {
+            const int* d = reinterpret_cast<const int*>(a1);
+            wsprintfA(line, "[rush] %s CMD %08X %08X %08X %08X %08X %08X %08X %08X\r\n",
+                      tag, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+            OutputDebugStringA(line);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { }
+}
+
+extern "C" void MoveNodeProbe(const void* node, const void* queue) {
+    if (g_rushProbe == 0) return;
+    InterlockedIncrement(&g_nodeWTicks);
+    ProbeNodeWords("N1", node, queue, 0);
+}
+
+extern "C" void MoveNode2Probe(const void* node, int decoded) {
+    if (g_rushProbe == 0) return;
+    InterlockedIncrement(&g_nodeW2Ticks);
+    ProbeNodeWords("N2", node, nullptr, decoded);
+}
+
+// 0x68a8ce: overwrite 7 bytes (movsx ecx,[eax+0x10] / add [ebx+0x5c],ecx),
+// resume at 0x68a8d5.
+extern "C" __declspec(naked) void MoveNodeCave(void) {
+    __asm {
+        pushfd
+        pushad
+        push eax                      ; node
+        push ebx                      ; queue object
+        call MoveNodeProbe
+        add  esp, 8
+        popad
+        popfd
+        movsx ecx, word ptr [eax + 0x10]
+        add  [ebx + 0x5c], ecx
+        mov  eax, 0x0068A8D5
+        jmp  eax
+    }
+}
+
+// 0x68a9d7: overwrite 6 bytes (movsx ecx,[ecx+0x10] / add ecx,eax),
+// resume at 0x68a9dd. NOTE: R84's MoveDecodeCave already covers 0x68a9d2..d6
+// and resumes exactly at 0x68a9d7, so the two caves chain cleanly.
+extern "C" __declspec(naked) void MoveNode2Cave(void) {
+    __asm {
+        pushfd
+        pushad
+        push ecx                      ; node ([ebp-0x14])
+        push eax                      ; decoded value from 0x416563
+        call MoveNode2Probe
+        add  esp, 8
+        popad
+        popfd
+        movsx ecx, word ptr [ecx + 0x10]
+        add  ecx, eax
+        mov  eax, 0x0068A9DD
+        jmp  eax
+    }
+}
+
 void RushProbeSetImpl(bool enable) {
     g_rushProbe = enable ? 1 : 0;
     if (enable) {
@@ -534,6 +642,21 @@ void RushProbeSetImpl(bool enable) {
         // R84: enqueue-point source caves (pure observation).
         Memory::CodeCave(&MoveEnqueueCave, 0x0068A89B, 6);     // this + 3 args
         Memory::CodeCave(&MoveDecodeCave, 0x0068A9D2, 5);      // 0x416563 decoded value
+        // R109: displacement-body probe. Both sites are verified against the
+        // stock bytes first; a mismatch means a different client build, so the
+        // cave is skipped instead of detouring into the unknown.
+        static const unsigned char kNode1[7] = { 0x0F, 0xBF, 0x48, 0x10, 0x01, 0x4B, 0x5C };
+        static const unsigned char kNode2[6] = { 0x0F, 0xBF, 0x49, 0x10, 0x03, 0xC8 };
+        if (ProbeBytesMatch(0x0068A8CE, kNode1, 7)) {
+            Memory::CodeCave(&MoveNodeCave, 0x0068A8CE, 2);
+        } else {
+            OutputDebugStringA("[rush] N1 site mismatch, skipped\r\n");
+        }
+        if (ProbeBytesMatch(0x0068A9D7, kNode2, 6)) {
+            Memory::CodeCave(&MoveNode2Cave, 0x0068A9D7, 1);
+        } else {
+            OutputDebugStringA("[rush] N2 site mismatch, skipped\r\n");
+        }
     }
 }
 
