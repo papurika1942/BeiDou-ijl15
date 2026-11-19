@@ -716,12 +716,21 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
 }
 
 // ---------------------------------------------------------------------------
-// R111: assassinate final-hit lunge clamp (path element level).
+// R111/R112: assassinate final-hit lunge clamp (path element level).
 //
-// 0x68a88d is CMovePath::Flush(): it walks the recorded path elements, clones
-// each one (call 0x68b5a0 allocates a 24-byte element, then `rep movsd` copies
-// it) and finally serialises the clone list into the 0x29 packet. The element
-// layout, read straight off the instruction stream at 0x68a922..0x68a959, is:
+// History of this comment: R111 claimed 0x68a88d (CMovePath::Flush) walks the
+// path elements, clones them and serialises the clones into the 0x29 packet,
+// and hooked 0x68a9b6 to rewrite the source element. The 2026-11-19 22:45
+// capture disproved that -- the cave ran (site=E9, mode=1, cc 1..151) but saw
+// only type-0 elements at x = 1274/1095/943/766, a 4-slot ring that never
+// matches the packet. Reason: Flush checks its 3rd argument at 0x68a973 and
+// jumps to 0x68aa0e when it is zero, which is exactly what the move-packet
+// sender does (0x9cbb66 pushes two zeros). The 0x68a9b6 loop only runs on the
+// other branch, which that packet never takes.
+//
+// The real serialiser is 0x68a563 -- see MoveSegClampCave below.
+//
+// Element layout, read off 0x68a922..0x68a959 and the serializer itself:
 //
 //   +0x00  byte   command type  (0 = walk, 8 = dash marker, 3 = teleport)
 //   +0x02  short  x
@@ -729,23 +738,18 @@ extern "C" __declspec(naked) void MoveNode2Cave(void) {
 //   +0x06  short  x wobble
 //   +0x08  short  y wobble
 //   +0x0a  byte   stance / new state
-//   +0x0c  short  (compared against path+0x50)
-//   +0x10  short  duration-ish budget word
+//   +0x0c  short
+//   +0x10  short  duration budget (always sums to 1080 per packet)
 //
-// 2026-11-19 capture (1400 lines, walking vs assassinate back to back) shows
-// the lunge is a *single* type-3 element of exactly +150 px, always emitted
-// right after a type-8 element and never present in a walking packet:
+// 2026-11-19 capture (walking vs assassinate back to back) shows the lunge is a
+// *single* type-3 element of exactly +150 px, always emitted right after a
+// type-8 element and never present in a walking packet:
 //
 //   c0(676,-1825,d120) c8(676,-1825) c3(826,-1826) c0(826,...) c0(826,...)
 //
-// So the displacement carrier is the type-3 element, not node+0x10 (which is a
-// per-packet budget that always sums to 1080, in walking packets too).
-//
-// We hook 0x68a9b6, i.e. immediately before the clone, and rewrite the source
-// element in place, so every copy made during this flush -- the clone list that
-// gets serialised into the packet *and* whatever the local executor later
-// replays -- sees the clamped coordinates. Clamping only the packet would make
-// the client and the server disagree, which is the 闪回 that killed R68~R79.
+// Clamping only the packet bytes would make client and server disagree, which
+// is the 闪回 that killed R68~R79. Clamping the element itself keeps both in
+// sync because the packet and the local executor read the same element.
 // ---------------------------------------------------------------------------
 static volatile long s_clampHits = 0;
 static int s_prevX = 0;
@@ -767,18 +771,19 @@ extern "C" void ClampSegElemImpl(const void* elem) {
     // logging type==3 could not tell "cave not armed" from "type 3 never
     // reaches this loop". Log the first 300 elements unconditionally, then a
     // heartbeat, so the next capture answers it outright.
-    if (n <= 300) {
+    if (n <= 600) {
         char line[160];
-        wsprintfA(line, "[rush] E n=%d t=%d x=%d y=%d dx=%d dy=%d a=%02X c=%d w=%d %s\r\n",
+        wsprintfA(line, "[rush] S n=%d t=%d x=%d y=%d dx=%d dy=%d a=%02X c=%d w=%d m=%d%s\r\n",
                   static_cast<int>(n), type, x, y, dx, dy,
                   static_cast<int>(e[0x0A]),
                   static_cast<int>(*reinterpret_cast<const short*>(e + 0x0C)),
                   static_cast<int>(*reinterpret_cast<const short*>(e + 0x10)),
-                  (s_havePrev && type == 3) ? "T3" : "");
+                  static_cast<int>(g_dashClampOn),
+                  (s_havePrev && type == 3) ? " T3" : "");
         OutputDebugStringA(line);
     } else if ((n % 400) == 0) {
         char line[96];
-        wsprintfA(line, "[rush] E alive n=%d hits=%d\r\n",
+        wsprintfA(line, "[rush] S alive n=%d hits=%d\r\n",
                   static_cast<int>(n), static_cast<int>(s_clampHits));
         OutputDebugStringA(line);
     }
@@ -805,22 +810,41 @@ extern "C" void ClampSegElemReset(void) {
     s_havePrev = 0;
 }
 
-// 0x68a9b6: overwrite 5 bytes (push 6 / pop ecx / mov edi,eax), resume at
-// 0x68a9bb (rep movsd). esi = source element, eax = freshly allocated clone.
-// push imm32/ret only -- mov eax,imm would destroy the clone pointer.
+// R112: the real serialiser is 0x68a563, not the Flush clone loop.
+//
+// Flush (0x68a88d) branches on its third argument: the 0x29 move packet send at
+// 0x9cbb6c pushes (packet,0,0), so arg3 == 0 and control jumps to 0x68aa0e,
+// which calls 0x68a563(path, packet). Every segment of the packet is written
+// there: 0x68a5f3 reads the element type byte, writes it as the command code,
+// then a jump table at 0x68a7cc dispatches on that type to emit the payload.
+//
+// The 0x68a9b6 clone loop R111 hooked belongs to the *arg3 != 0* branch, which
+// the move packet never takes. The 2026-11-19 22:45 capture proves it: the cave
+// ran 151 times (site=E9, mode=1) and every element it saw was type 0 with
+// x cycling 1274/1095/943/766 -- a 4-slot ring unrelated to the packet, whose
+// segments read 676/826/976/1126/1276/1426.
+//
+// So clamp at the serialiser instead. edi = element, and rewriting x/y here
+// happens before the switch reads them, so the packet and the local executor
+// (same element memory) both see the clamped value.
+//
+// Site 0x68a5f3 is exactly 5 bytes of instructions:
+//     8A 07        mov  al,[edi]
+//     89 4D 08     mov  [ebp+8],ecx
+// so the 5-byte jmp replaces them one for one and the resume point 0x68a5f8 is
+// clean. Both instructions are replayed after the C call.
 extern "C" __declspec(naked) void MoveSegClampCave(void) {
     __asm {
         pushfd
         pushad
-        push esi                      ; 1st arg: source element
+        push edi                      ; 1st arg: element being serialised
         call ClampSegElemImpl
         add  esp, 4
         popad
         popfd
-        push 6
-        pop  ecx
-        mov  edi, eax
-        push 0x0068A9BB
+        mov  al, byte ptr [edi]       ; replay 0x68a5f3
+        mov  dword ptr [ebp + 8], ecx ; replay 0x68a5f5
+        push 0x0068A5F8
         ret
     }
 }
@@ -873,25 +897,24 @@ void SetAssassinDashClamp(int mode) {
     ClampSegElemReset();
     InterlockedExchange(&g_clampCalls, 0);
     InterlockedExchange(&s_clampHits, 0);
-    static const unsigned char kSeg[5] = { 0x6A, 0x06, 0x59, 0x8B, 0xF8 };
-    if (!ProbeBytesMatch(0x0068A9B6, kSeg, 5)) {
-        const unsigned char* b = reinterpret_cast<const unsigned char*>(0x0068A9B6);
+    static const unsigned char kSeg[5] = { 0x8A, 0x07, 0x89, 0x4D, 0x08 };
+    if (!ProbeBytesMatch(0x0068A5F3, kSeg, 5)) {
+        const unsigned char* b = reinterpret_cast<const unsigned char*>(0x0068A5F3);
         char line[128];
-        wsprintfA(line, "[rush] E site mismatch %02X %02X %02X %02X %02X, clamp NOT installed\r\n",
+        wsprintfA(line, "[rush] S site mismatch %02X %02X %02X %02X %02X, clamp NOT installed\r\n",
                   b[0], b[1], b[2], b[3], b[4]);
         OutputDebugStringA(line);
         return;
     }
-    // Exactly 5 bytes of original code (push 6 / pop ecx / mov edi,eax), so the
-    // 5-byte jmp replaces them one for one and the resume point 0x68a9bb is
-    // left untouched. No NOP padding needed.
-    Memory::CodeCave(&MoveSegClampCave, 0x0068A9B6, 0);
+    // Exactly 5 bytes of original code, so the 5-byte jmp replaces them one for
+    // one and the resume point 0x68a5f8 is left untouched.
+    Memory::CodeCave(&MoveSegClampCave, 0x0068A5F3, 0);
     {
         // Read the site back: 0xE9 means the jmp really landed. Without this the
         // capture cannot distinguish "not armed" from "armed but never reached".
-        const unsigned int now = *reinterpret_cast<const unsigned char*>(0x0068A9B6);
+        const unsigned int now = *reinterpret_cast<const unsigned char*>(0x0068A5F3);
         char line[128];
-        wsprintfA(line, "[rush] E armed mode=%d site=%02X -> %08X\r\n",
+        wsprintfA(line, "[rush] S armed mode=%d site=%02X -> %08X\r\n",
                   mode, now, reinterpret_cast<unsigned int>(&MoveSegClampCave));
         OutputDebugStringA(line);
     }
