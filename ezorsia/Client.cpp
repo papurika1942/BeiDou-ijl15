@@ -228,16 +228,26 @@ void Client::UpdateResolution() {
 	Memory::WriteInt(dwQuickSlotInitHPos + 1, 815 + QuickSlotX); //push 647 //hd800
 	Memory::WriteInt(dwQuickSlotVPos + 2, m_nGameHeight + 1 + QuickSlotY);//add esi,533
 	Memory::WriteInt(dwQuickSlotHPos + 1, 815 + QuickSlotX); //push 647 //hd800
-	// R104: +QuickSlotHitY shifts the mouse->slot hit-test Y base only (0x8DE8F0 imm32).
-	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20 + QuickSlotY + QuickSlotHitY); //lea edi,[eax-427]
-	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -815 - QuickSlotX); //lea ebx,[eax-647]
+	// R108: the mouse->slot hit-test base (0x8DE8EE / 0x8DE8E5) must move by
+	// exactly the same delta as the slot geometry (dwQuickSlotInitVPos/HPos).
+	// Stock pairs are: slot Y 533 <-> hit 427, slot X 647 <-> hit 647.
+	// R104 wrote "-427-20+QuickSlotY", which both kept a stray -20 and applied
+	// QuickSlotY with the wrong sign, so the drop target was 48px off and the
+	// bar could not be dragged onto. Derived form below is delta-exact:
+	//   hit = -(stockHit + (newSlotPos - stockSlotPos)) - fine-tune
+	// With 600p / no offsets this writes -495 and -815 (stock was -427/-647).
+	Memory::WriteInt(dwQuickSlotCWndVPos + 2,
+		-427 - ((m_nGameHeight + 1 + QuickSlotY) - 533) - QuickSlotHitY); //lea edi,[eax-427]
+	Memory::WriteInt(dwQuickSlotCWndHPos + 2,
+		-647 - ((815 + QuickSlotX) - 647)); //lea ebx,[eax-647]
 #else
 	// R39 baseline: fixed 815 / m_nGameHeight+1, no config offsets.
 	Memory::WriteInt(dwQuickSlotInitVPos + 1, m_nGameHeight + 1);//add eax,533
 	Memory::WriteInt(dwQuickSlotInitHPos + 1, 815); //push 647 //hd800
 	Memory::WriteInt(dwQuickSlotVPos + 2, m_nGameHeight + 1);//add esi,533
 	Memory::WriteInt(dwQuickSlotHPos + 1, 815); //push 647 //hd800
-	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20 + QuickSlotHitY); //lea edi,[eax-427]
+	Memory::WriteInt(dwQuickSlotCWndVPos + 2,
+		-427 - ((m_nGameHeight + 1) - 533) - QuickSlotHitY); //lea edi,[eax-427]
 	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -815); //lea ebx,[eax-647]
 #endif
 
