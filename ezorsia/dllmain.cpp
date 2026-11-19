@@ -161,8 +161,6 @@ static bool g_banFist = false;
 static bool g_strengthenSewer = false;
 static bool g_unStopAttack = false;
 static bool g_unlockSP = false;
-static int g_rowsPerPage = 0; // R106: [skillwindow] RowsPerPage; 5 -> compress skill rows
-static int g_msgBoxYOffset = 0; // R106: [optional] MsgBoxYOffset; added to the 0x1BB Y base
 static bool g_autoFlashJump = false; // R105: [flashjump] AutoFlashJump, off by default
 
 // R105: auto flash-jump (double-tap jump -> DoActiveSkill 4111006).
@@ -308,44 +306,6 @@ static void ApplyNativePatches(bool banFist, bool strengthenSewer,
 	}
 }
 
-// R106: RowsPerPage==5 compresses the skill-window row step 0x28 -> 0x20.
-// ZiMo 0x10013EC0: cmp [RowsPerPage],5 -> WriteByte(0x8ACE72,0x20) +
-// WriteByte(0x8AD9F1,0x20). Both sites are `add reg,0x28` step immediates:
-//   0x008ACE6F  83 45 f0 28   (0x8ACE72 = imm 0x28)
-//   0x008ADEF   83 c6 28      (0x8AD9F1 = imm 0x28)
-// Apply atomically (both match or none). Values are exe-version specific;
-// verify-before-write so a wrong exe is silently skipped.
-static void ApplyRowsPerPage(int rows)
-{
-	if (rows != 5) return;
-	static const DWORD sites[2] = { 0x008ACE72, 0x008AD9F1 };
-	static const unsigned char exps[2] = { 0x28, 0x28 };
-	bool allMatch = true;
-	for (int i = 0; i < 2; ++i) {
-		if (!R42VerifyBytes(sites[i], &exps[i], 1)) { allMatch = false; break; }
-	}
-	if (allMatch) {
-		Memory::WriteByte(0x008ACE72, 0x20);
-		Memory::WriteByte(0x008AD9F1, 0x20);
-	}
-}
-
-// R106: MsgBoxYOffset shifts the message-box Y anchor.
-// exe 0x89B639: 05 BB 01 00 00 = add eax, 0x1BB (base 443). The imm32 at
-// 0x89B63A is patched to 0x1BB + offset. ZiMo recomputes an absolute value
-// from its own screen-width globals (宽-86-edi*14); those live in the ZiMo dll
-// and do not exist in this fork, so we keep the fork's own base and only add
-// the user delta -- same observable semantics (a Y shift), no cross-dll copy.
-// offset == 0 leaves the exe untouched (default, old behavior).
-static void ApplyMsgBoxYOffset(int offset)
-{
-	if (offset == 0) return;
-	static const unsigned char exp[4] = { 0xBB, 0x01, 0x00, 0x00 }; // imm32 = 0x1BB
-	if (R42VerifyBytes(0x0089B63A, exp, 4)) {
-		Memory::WriteInt(0x0089B63A, 0x1BB + offset);
-	}
-}
-
 void CreateConsole() {
 	AllocConsole();
 	FILE* stream;
@@ -429,10 +389,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
 			g_unStopAttack = reader.GetBoolean("optional", "unStopAttack", false);
 			g_unlockSP = reader.GetBoolean("optional", "unlockSP", false);
-			// R106: skill-window row count; 5 compresses the row step 40px->32px.
-			g_rowsPerPage = reader.GetInteger("skillwindow", "RowsPerPage", 0);
-			// R106: message-box Y shift (pixels); 0 keeps the exe default.
-			g_msgBoxYOffset = reader.GetInteger("optional", "MsgBoxYOffset", 0);
 			// R41 baseline merge: the config keys that already exist in the
 			// upstream source as hard-coded constants. Defaults equal the old
 			// hard-coded values, so an old config.ini keeps working unchanged.
@@ -501,8 +457,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		// R42: four gameplay byte patches. Physically compiled out below tier 42
 		// so a staged build cannot write them even if a stale config sets them true.
 		ApplyNativePatches(g_banFist, g_strengthenSewer, g_unStopAttack, g_unlockSP);
-		ApplyRowsPerPage(g_rowsPerPage); // R106: RowsPerPage==5 -> row step 0x28->0x20
-		ApplyMsgBoxYOffset(g_msgBoxYOffset); // R106: shift msgbox Y base by user delta
 		std::cout << "[fusion] TIER=42 native patches armed" << std::endl;
 #else
 		std::cout << "[fusion] TIER=" << FUSION_TIER
