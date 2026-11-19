@@ -251,6 +251,143 @@ static bool R42VerifyBytes(DWORD va, const unsigned char* expected, int n)
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// R107: equipment comparison in the inventory tooltip.
+// Re-implemented from the closed-source ZiMo ijl15.dll, which hooks the very
+// same instruction. The original installs a detour at 0x008F5D73 (the four
+// instructions that hand the tooltip text off to CUIToolTip), looks up the
+// item that occupies the same body part in the equipped slots, and draws a
+// SECOND tooltip panel for it.
+//
+// What the ZiMo build does, decoded from 0x10011B70 / 0x100149D0 / 0x10010B20:
+//   itemId  = ToInt(content + 0x0C)            (ZXString member, encrypted)
+//   inv     = *(void**)(*(void**)0x00BE7918 + 0x20B8)
+//   job     = *(unsigned char*)(inv + 0x11)
+//   part    = GetBodyPart(itemId, job, &out, 0)     (exe 0x004606A0)
+//   slot    = *(void**)(inv + 0xEB + part * 8)      (part in 1..16)
+//   if (slot is an equippable id) SetToolTipItem(this, p1, p2, slot, content,0,0)
+//
+// Every helper above already lives in BeiDou.exe at a fixed address, so this
+// is a port of the CALL GRAPH, not a byte copy of the ZiMo blob. Nothing is
+// written to the exe except the single 12-byte detour.
+//
+// Off by default ([optional] equipCompareInInventory). Guarded by __try: a
+// wrong assumption about the content-object layout degrades to "no second
+// panel" instead of crashing the client.
+static bool g_equipCompare = false;
+
+namespace EquipCompare {
+	constexpr DWORD kToolTipSite    = 0x008F5D73; // push eax / push [ebp+0xc] / push [ebp+8] / call
+	constexpr DWORD kSiteResume     = 0x008F5D7F; // first instruction after the 12 hooked bytes
+	constexpr DWORD kSetToolTipText = 0x008E8252; // CUIToolTip::SetToolTipText(this, p1, p2, content)
+	constexpr DWORD kSetToolTipItem = 0x008EBA5B; // CUIToolTip::SetToolTipItem(this, p1, p2, slot, content, 0, 0)
+	constexpr DWORD kItemToInt      = 0x0042873D; // encrypted ZXString member -> int
+	constexpr DWORD kItemBodyPart   = 0x004606A0; // (itemId, jobByte, &out, 0) -> body part
+	constexpr DWORD kCwvsContext    = 0x00BE7918; // global context singleton
+	constexpr int   kInventoryOff   = 0x20B8;     // context -> equipped-slot container
+	constexpr int   kJobByteOff     = 0x11;       // container -> job code (byte)
+	constexpr int   kSlotBase       = 0xEB;       // container -> slot[1]
+	constexpr int   kSlotStride     = 8;          // sizeof(slot pointer)
+	constexpr int   kContentIdA     = 0x0C;       // content -> itemId (equipped view)
+	constexpr int   kContentIdB     = 0x18;       // content -> itemId (inventory view)
+	constexpr int   kSelfFromFrame  = -0x1C;      // [ebp-0x1C] holds the CUIToolTip instance
+
+	inline bool IsEquipId(int id) { return id >= 1000000 && id <= 1999999; }
+
+	inline int ReadItemId(int objectAddr, int memberOff) {
+		typedef int(__fastcall* ToIntFn)(void*, void*);
+		return reinterpret_cast<ToIntFn>(kItemToInt)(
+			reinterpret_cast<void*>(objectAddr + memberOff), nullptr);
+	}
+
+	inline bool ReadAnyEquipId(void* object, int* out) {
+		if (!object) return false;
+		const int base = reinterpret_cast<int>(object);
+		int id = ReadItemId(base, kContentIdA);
+		if (!IsEquipId(id)) id = ReadItemId(base, kContentIdB);
+		if (!IsEquipId(id)) return false;
+		*out = id;
+		return true;
+	}
+}
+
+// Called from EquipCompareCave with the original eax (content object) and ebp.
+// (frame is the caller's ebp; [frame+8] / [frame+0xc] are the two tooltip keys
+// and [frame-0x1c] is the CUIToolTip instance the text is being set on.)
+extern "C" void EquipCompare_OnToolTip(void* content, void* frame) {
+	if (!g_equipCompare || !content || !frame) return;
+	__try {
+		int itemId = 0;
+		if (!EquipCompare::ReadAnyEquipId(content, &itemId)) return;
+
+		void* ctx = *reinterpret_cast<void**>(EquipCompare::kCwvsContext);
+		if (!ctx) return;
+		void* inv = *reinterpret_cast<void**>(reinterpret_cast<char*>(ctx) + EquipCompare::kInventoryOff);
+		if (!inv) return;
+
+		const int job = *reinterpret_cast<unsigned char*>(reinterpret_cast<char*>(inv) + EquipCompare::kJobByteOff);
+		int part = 0;
+		typedef void(__cdecl* BodyPartFn)(int, int, int*, int);
+		reinterpret_cast<BodyPartFn>(EquipCompare::kItemBodyPart)(itemId, job, &part, 0);
+		if (part < 1 || part > 16) return;
+
+		void* slot = *reinterpret_cast<void**>(
+			reinterpret_cast<char*>(inv) + EquipCompare::kSlotBase + part * EquipCompare::kSlotStride);
+		if (!slot) return;
+
+		int equippedId = 0;
+		if (!EquipCompare::ReadAnyEquipId(slot, &equippedId)) return;
+
+		void* self = *reinterpret_cast<void**>(reinterpret_cast<char*>(frame) + EquipCompare::kSelfFromFrame);
+		if (!self) return;
+
+		const int key1 = *reinterpret_cast<int*>(reinterpret_cast<char*>(frame) + 0x08);
+		const int key2 = *reinterpret_cast<int*>(reinterpret_cast<char*>(frame) + 0x0C);
+
+		typedef void(__fastcall* SetItemFn)(void*, void*, int, int, void*, void*, int, int);
+		reinterpret_cast<SetItemFn>(EquipCompare::kSetToolTipItem)(
+			self, nullptr, key1, key2, slot, content, 0, 0);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { }
+}
+
+// Naked shim: run the comparison, then replay the four original instructions
+// (push eax / push [ebp+0xc] / push [ebp+8] / call SetToolTipText) and resume
+// the client at 0x008F5D7F. ecx (the CUIToolTip instance) must survive the
+// call, hence pushad/popad; eax is the content object the original pushed.
+__declspec(naked) void EquipCompareCave() {
+	__asm {
+		pushad
+		pushfd
+		push ebp
+		push eax
+		call EquipCompare_OnToolTip
+		add  esp, 8
+		popfd
+		popad
+		push eax
+		push dword ptr[ebp + 0x0c]
+		push dword ptr[ebp + 0x08]
+		mov  eax, 0x008E8252
+		call eax
+		mov  eax, 0x008F5D7F
+		jmp  eax
+	}
+}
+
+static void InstallEquipCompare() {
+	// The stock client emits exactly these 12 bytes; anything else means a
+	// different build, so skip rather than detour into the unknown.
+	static const unsigned char kExpected[12] = {
+		0x50, 0xFF, 0x75, 0x0C, 0xFF, 0x75, 0x08, 0xE8, 0xD3, 0x24, 0xFF, 0xFF
+	};
+	if (!R42VerifyBytes(EquipCompare::kToolTipSite, kExpected, 12)) {
+		std::cout << "[fusion] equipCompare: site bytes mismatch, skipped" << std::endl;
+		return;
+	}
+	Memory::CodeCave(reinterpret_cast<void*>(EquipCompareCave), EquipCompare::kToolTipSite, 7);
+	std::cout << "[fusion] equipCompare armed" << std::endl;
+}
+
 static void ApplyNativePatches(bool banFist, bool strengthenSewer,
 							   bool unStopAttack, bool unlockSP)
 {
@@ -407,6 +544,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::QuickSlotHitY = reader.GetInteger("quickslot", "QuickSlotHitY", 0);
 			// R105: auto flash-jump (double-tap), off by default.
 			g_autoFlashJump = reader.GetBoolean("flashjump", "AutoFlashJump", false);
+			// R107: second tooltip panel comparing against the equipped item.
+			g_equipCompare = reader.GetBoolean("optional", "equipCompareInInventory", false);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
 			BossHP::PercentOffsetY = reader.GetInteger("bosshp", "PercentOffsetY", 37);
 			// R104: opt-in absolute HP numbers; default 0 keeps old tooltip intact.
@@ -505,6 +644,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		// R105: opt-in auto flash-jump. Off by default (no hook = bit-identical).
 		if (g_autoFlashJump) {
 			FlashJump::Install();
+		}
+		// R107: opt-in equipment comparison panel. Off by default (no detour).
+		if (g_equipCompare) {
+			InstallEquipCompare();
 		}
 #else
 		BossHP::Hook(); // R39 baseline: unconditional
