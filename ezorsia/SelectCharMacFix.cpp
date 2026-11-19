@@ -145,6 +145,7 @@ static short g_lastDashX = 0, g_lastDashY = 0;     // R76: previous dash endpoin
 static bool  g_hasLastDash = false;
 static volatile long s_rushSamples = 0;   // bounded opcode-sample counter
 static volatile long s_rushHits = 0;      // bounded command-7/8/9 counter
+static volatile long s_segPkts = 0;       // R110: every-movement-packet dump counter
 unsigned int g_rushActorThis = 0;         // R70: saved at 0x9C8964 entry by RushActorSaveCave
 volatile long g_rushCaveTicks = 0;        // R71: cave execution counter (self-evidence)
 
@@ -210,6 +211,14 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
     }
 
     // Walk segments; only emit when a dash-like command (7/8/9) is present.
+    //
+    // R110: every segment is also recorded (cmd/x/y/duration) so the whole
+    // packet can be dumped. The point is to settle a question R74 opened but
+    // never proved: is command 8 the Assassinate lunge, or just the ordinary
+    // move segment? A walking-only run answers it immediately.
+    struct SegRec { unsigned char cmd; short x; short y; unsigned short dur; };
+    SegRec segs[40];
+    unsigned char segCount = 0;
     unsigned long pos = bodyPos + 1;
     bool hasDash = false;
     unsigned char cmds[40];
@@ -223,6 +232,11 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
     for (unsigned char i = 0; i < numCommands && pos < size; ++i) {
         const unsigned char cmd = d[pos++];
         if (cmdCount < 40) cmds[cmdCount++] = cmd;
+        SegRec rec;
+        rec.cmd = cmd;
+        rec.x = 0;
+        rec.y = 0;
+        rec.dur = 0;
         if (cmd == 8 || cmd == 7 || cmd == 9) {
             hasDash = true;
             dashCmd = cmd;
@@ -230,10 +244,19 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
                 dashXOff = pos;
                 dashX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
                 dashY = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+                rec.x = dashX;
+                rec.y = dashY;
             }
             // 7/8/9 segment payload = 9 bytes (x,y,xwobble,ywobble,newstate).
             pos += 9;
         } else if (cmd == 0 || cmd == 5 || cmd == 17) {
+            if (pos + 4 <= size) {
+                rec.x = static_cast<short>(d[pos] | (d[pos + 1] << 8));
+                rec.y = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+                if (pos + 12 <= size) {
+                    rec.dur = static_cast<unsigned short>(d[pos + 11] | (d[pos + 12] << 8));
+                }
+            }
             if (!gotStart && pos + 4 <= size) {
                 startXOff = pos;
                 startX = static_cast<short>(d[pos] | (d[pos + 1] << 8));
@@ -243,13 +266,38 @@ static void ProbeRushPacket(COutPacket* packet, unsigned int callerVA) {
             pos += 13;   // x,y,xwob,ywob,fh,newstate,duration
         } else if (cmd == 1 || cmd == 2 || cmd == 6 || cmd == 12 || cmd == 13
                    || cmd == 16 || cmd == 18 || cmd == 19 || cmd == 20 || cmd == 22) {
+            if (pos + 6 <= size) {
+                rec.x = static_cast<short>(d[pos] | (d[pos + 1] << 8));
+                rec.y = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+                rec.dur = static_cast<unsigned short>(d[pos + 5] | (d[pos + 6] << 8));
+            }
             pos += 7;    // relative: x,y (4) + newstate (1) + duration (2)
         } else if (cmd == 3 || cmd == 4 || cmd == 11 || cmd == 14) {
+            if (pos + 4 <= size) {
+                rec.x = static_cast<short>(d[pos] | (d[pos + 1] << 8));
+                rec.y = static_cast<short>(d[pos + 2] | (d[pos + 3] << 8));
+            }
             pos += 9;    // teleport / chair / jump-down: x,y,xwob,ywob,newstate
         } else if (cmd == 10) {
             pos += 1;    // change equip
         } else {
             break;       // unknown command: stop walking, keep the header info
+        }
+        if (segCount < 40) segs[segCount++] = rec;
+    }
+
+    // R110: dump every movement packet, walking included. Bounded so a long
+    // session cannot flood DebugView.
+    if (opcode == 0x29 && InterlockedIncrement(&s_segPkts) <= 400) {
+        char pl[200];
+        const int pn = static_cast<int>(s_segPkts);
+        wsprintfA(pl, "[rush] PKT#%d t=%u n=%u size=%lu dash=%d\r\n",
+                  pn, tick, numCommands, size, hasDash ? 1 : 0);
+        OutputDebugStringA(pl);
+        for (unsigned char i = 0; i < segCount; ++i) {
+            wsprintfA(pl, "[rush] SEG %d.%u cmd=%u x=%d y=%d dur=%u\r\n",
+                      pn, i, segs[i].cmd, segs[i].x, segs[i].y, segs[i].dur);
+            OutputDebugStringA(pl);
         }
     }
     if (!hasDash) {
@@ -649,6 +697,7 @@ void RushProbeSetImpl(bool enable) {
     if (enable) {
         InterlockedExchange(&s_rushSamples, 0);
         InterlockedExchange(&s_rushHits, 0);
+        InterlockedExchange(&s_segPkts, 0);
         Memory::CodeCave(&RushActorSaveCave, 0x009CB9A2, 6);   // R72: real send func 0x9cb992
         // R84: enqueue-point source caves (pure observation).
         Memory::CodeCave(&MoveEnqueueCave, 0x0068A89B, 6);     // this + 3 args
