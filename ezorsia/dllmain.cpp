@@ -161,6 +161,84 @@ static bool g_banFist = false;
 static bool g_strengthenSewer = false;
 static bool g_unStopAttack = false;
 static bool g_unlockSP = false;
+static bool g_autoFlashJump = false; // R105: [flashjump] AutoFlashJump, off by default
+
+// R105: auto flash-jump (double-tap jump -> DoActiveSkill 4111006).
+// Lifted from flarum 0321 (post 2525) verbatim in mechanism; only jobs 411/412.
+// Off by default; hook is only installed when [flashjump] AutoFlashJump=1.
+// NOTE: the up-arrow instant-rise half (0x96C031) is NOT implemented here:
+// 0321 author confirmed no code for it and there is no arrow-key state source.
+namespace FlashJump {
+	constexpr DWORD kJump = 0x0094C383;          // CUserLocal::Jump (hook target)
+	constexpr DWORD kDoActiveSkill = 0x00966F7A; // called, not hooked (PatchSite owns it)
+	constexpr DWORD kClientTick = 0x00987257;
+	constexpr size_t kJobCodeVtableOffset = 16;
+	constexpr int kSkillId = 4111006;
+	constexpr int kMinGapMs = 40;
+	constexpr int kMaxGapMs = 320;
+	constexpr int kRearmGapMs = 120;
+
+	using GetJobCodeFn = int(__thiscall*)(void*);
+	using JumpFn = int(__thiscall*)(void*, int);
+	using DoActiveSkillFn = int(__thiscall*)(void*, int, int, int*);
+	using ClientTickFn = int(*)();
+
+	static JumpFn s_jump = reinterpret_cast<JumpFn>(kJump);
+	static DoActiveSkillFn s_doActiveSkill = reinterpret_cast<DoActiveSkillFn>(kDoActiveSkill);
+	static ClientTickFn s_clientTick = reinterpret_cast<ClientTickFn>(kClientTick);
+	static void* s_lastUser = nullptr;
+	static int s_lastJumpTick = 0;
+	static int s_lastFlashTick = 0;
+
+	static int GetJobCode(void* pUser) {
+		if (!pUser) return -1;
+		auto vtable = *reinterpret_cast<uintptr_t**>(pUser);
+		if (!vtable) return -1;
+		auto fn = reinterpret_cast<GetJobCodeFn>(vtable[kJobCodeVtableOffset]);
+		return fn ? fn(pUser) : -1;
+	}
+
+	static void TryFlashJump(void* pUser) {
+		const int job = GetJobCode(pUser);
+		if (job != 411 && job != 412) {
+			s_lastUser = pUser;
+			s_lastJumpTick = 0;
+			return;
+		}
+		if (s_lastUser != pUser) {
+			s_lastUser = pUser;
+			s_lastJumpTick = 0;
+			s_lastFlashTick = 0;
+		}
+		const int now = s_clientTick();
+		if (now - s_lastFlashTick < kRearmGapMs) {
+			s_lastJumpTick = now;
+			return;
+		}
+		const int gap = now - s_lastJumpTick;
+		s_lastJumpTick = now;
+		if (s_lastJumpTick <= 0 || gap < kMinGapMs || gap > kMaxGapMs) return;
+		int nativeResult = 0;
+		const int r = s_doActiveSkill(pUser, kSkillId, 0, &nativeResult);
+		if (r != 0 || nativeResult == 3) {
+			s_lastFlashTick = now;
+			s_lastJumpTick = 0;
+		}
+	}
+
+	static int __fastcall JumpHook(void* pUser, void* /*edx*/, int a2) {
+		const int result = s_jump(pUser, a2);
+		if (!pUser) return result;
+		__try { TryFlashJump(pUser); }
+		__except (EXCEPTION_EXECUTE_HANDLER) { }
+		return result;
+	}
+
+	static void Install() {
+		Memory::SetHook(true, reinterpret_cast<void**>(&s_jump),
+			reinterpret_cast<void*>(JumpHook));
+	}
+}
 
 // Verify n bytes at va match expected. Direct read is safe (exe .text is
 // readable); writes go through Memory::WriteXxx which handles VirtualProtect.
@@ -327,6 +405,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::QuickSlotY = reader.GetInteger("quickslot", "QuickSlotY", 0);
 			// R104: hit-test Y base micro-adjust; default 0 = old behavior.
 			Client::QuickSlotHitY = reader.GetInteger("quickslot", "QuickSlotHitY", 0);
+			// R105: auto flash-jump (double-tap), off by default.
+			g_autoFlashJump = reader.GetBoolean("flashjump", "AutoFlashJump", false);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
 			BossHP::PercentOffsetY = reader.GetInteger("bosshp", "PercentOffsetY", 37);
 			// R104: opt-in absolute HP numbers; default 0 keeps old tooltip intact.
@@ -421,6 +501,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 #if FUSION_TIER >= 41
 		if (BossHP::Enabled) {
 			BossHP::Hook();
+		}
+		// R105: opt-in auto flash-jump. Off by default (no hook = bit-identical).
+		if (g_autoFlashJump) {
+			FlashJump::Install();
 		}
 #else
 		BossHP::Hook(); // R39 baseline: unconditional
