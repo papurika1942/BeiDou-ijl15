@@ -325,6 +325,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::EnableLongSlot = reader.GetBoolean("quickslot", "EnableLongSlot", true);
 			Client::QuickSlotX = reader.GetInteger("quickslot", "QuickSlotX", 0);
 			Client::QuickSlotY = reader.GetInteger("quickslot", "QuickSlotY", 0);
+			// R104: hit-test Y base micro-adjust; default 0 = old behavior.
+			Client::QuickSlotHitY = reader.GetInteger("quickslot", "QuickSlotHitY", 0);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
 			BossHP::PercentOffsetY = reader.GetInteger("bosshp", "PercentOffsetY", 37);
 			// R104: opt-in absolute HP numbers; default 0 keeps old tooltip intact.

@@ -39,6 +39,7 @@ int Client::BackgroundOffsetX = 0;
 bool Client::EnableLongSlot = true;
 int Client::QuickSlotX = 0;
 int Client::QuickSlotY = 0;
+int Client::QuickSlotHitY = 0;
 
 void Client::UpdateGameStartup() {
 	//Memory::CodeCave(cc0x0044E550, dw0x0044E550, dw0x0044E550Nops); //run from packed client //skip //sub_44E546
@@ -227,7 +228,8 @@ void Client::UpdateResolution() {
 	Memory::WriteInt(dwQuickSlotInitHPos + 1, 815 + QuickSlotX); //push 647 //hd800
 	Memory::WriteInt(dwQuickSlotVPos + 2, m_nGameHeight + 1 + QuickSlotY);//add esi,533
 	Memory::WriteInt(dwQuickSlotHPos + 1, 815 + QuickSlotX); //push 647 //hd800
-	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20 + QuickSlotY); //lea edi,[eax-427]
+	// R104: +QuickSlotHitY shifts the mouse->slot hit-test Y base only (0x8DE8F0 imm32).
+	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20 + QuickSlotY + QuickSlotHitY); //lea edi,[eax-427]
 	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -815 - QuickSlotX); //lea ebx,[eax-647]
 #else
 	// R39 baseline: fixed 815 / m_nGameHeight+1, no config offsets.
@@ -235,7 +237,7 @@ void Client::UpdateResolution() {
 	Memory::WriteInt(dwQuickSlotInitHPos + 1, 815); //push 647 //hd800
 	Memory::WriteInt(dwQuickSlotVPos + 2, m_nGameHeight + 1);//add esi,533
 	Memory::WriteInt(dwQuickSlotHPos + 1, 815); //push 647 //hd800
-	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20); //lea edi,[eax-427]
+	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20 + QuickSlotHitY); //lea edi,[eax-427]
 	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -815); //lea ebx,[eax-647]
 #endif
 
