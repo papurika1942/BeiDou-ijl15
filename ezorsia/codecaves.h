@@ -14,6 +14,15 @@
 //   nStatusBarMove* = 1  -> move the bar by nStatusBarY
 //   nStatusBarChatX/BgX = 0 -> no extra offset
 int nStatusBarY = 0;
+// R102: R41 caves used EAX as a scratch register for the X offset. Their
+// return points still need the ORIGINAL EAX:
+//   0x8CFD5A  mov [esi+0xa90],eax   (write field)
+//   0x8D1F6A  push eax / call [ecx+0x90]  (EAX is a LIVE pointer argument)
+// Clobbering it sent NULL into that call -> black screen after char select.
+// R50 blamed the cave mechanism, but it was this writing mistake: save/restore
+// EAX through a dword slot so the cave's net stack effect stays exactly two
+// pushed args, identical to the R39 original bytes.
+int g_caveSavedEax = 0;
 #if FUSION_CAVE_TIER >= 41
 int nStatusBarX = -1;
 int nStatusBarMoveItems = 1;
@@ -28,6 +37,7 @@ int nStatusBarNativeY = 0x16;
 #if FUSION_CAVE_TIER >= 41
 __declspec(naked) void AdjustStatusBar() {
 	__asm {
+		mov g_caveSavedEax, eax       ; preserve retn value (0x8CFD5A reads eax)
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveItems], 0
 		jne  items_y_ok
@@ -41,12 +51,14 @@ __declspec(naked) void AdjustStatusBar() {
 	items_x_ok:
 		push eax
 		mov  ecx, esi
+		mov  eax, g_caveSavedEax      ; restore before retn
 		jmp  dword ptr[dwStatusBarPosRetn]
 	}
 }
 
 __declspec(naked) void AdjustStatusBarBG() {
 	__asm {
+		mov g_caveSavedEax, eax       ; 0x8D1F6A pushes eax into call [ecx+0x90]
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveFrame], 0
 		jne  bg_y_ok
@@ -61,28 +73,33 @@ __declspec(naked) void AdjustStatusBarBG() {
 	bg_x_ok:
 		add  eax, nStatusBarBgX
 		push eax
+		mov  eax, g_caveSavedEax      ; restore the live pointer arg
 		jmp  dword ptr[dwStatusBarBackgroundPosRetn]
 	}
 }
 
 __declspec(naked) void AdjustStatusBarInput() {
 	__asm {
+		// R102: the old note claimed "next instruction is a call, EAX is
+		// caller-saved so scratch is safe". Disassembly shows 0x8D2185 is
+		// `mov byte [ebp-4],0x7b` and 0x8D2178 did `lea eax,[ebp-0x50]`;
+		// restoring EAX keeps this cave byte-equivalent to the R39 original.
+		mov g_caveSavedEax, eax
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveItems], 0
 		jne  in_y_ok
 		mov  eax, nStatusBarNativeY
 	in_y_ok:
 		push eax
-		// eax is caller-saved at this point (the next original instruction is a
-		// call), so it is safe to use as scratch here.
 		mov  eax, nStatusBarX
 		test eax, eax
 		jns  in_x_ok
-		mov  eax, edi
+		mov  eax, edi // horizontal position; native input x
 	in_x_ok:
 		add  eax, nStatusBarChatX
 		push eax
 		lea ecx, [esi + 0x0CD0]
+		mov  eax, g_caveSavedEax      ; restore before retn
 		jmp dword ptr[dwStatusBarInputPosRetn]
 	}
 }

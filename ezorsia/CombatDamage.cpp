@@ -816,13 +816,25 @@ extern "C" void CombatAssassinFinisherFix(double* dmg, const void* frameEbp) {
     }
     const int before = static_cast<int>(*dmg);
     *dmg *= static_cast<double>(pct) / 100.0;
+    // R102 (owner 11-19): with assassinBonus == -1 the finisher must eat the
+    // 14100005 passive ONE EXTRA TIME. Reason: rows 1..3 each get the passive
+    // from the native block, and R100/R101 made the finisher eat it once via
+    // this S1 fill -- so all four rows carry the same x1.30 and the finisher
+    // (lower raw base) reads as merely "flat" instead of a finisher. Giving
+    // the -1 auto mode a second application restores a visible finisher spike
+    // without hard-coding a number: it stays tied to the observed WZ value.
+    // g_assassinBonus > 0 keeps the single, explicit multiplier (unchanged).
+    if (g_assassinBonus < 0) {
+        *dmg *= static_cast<double>(pct) / 100.0;
+    }
     if (g_probeEnabled != 0) {
         const long k = InterlockedIncrement(&g_assassinFixHits);
         if (k <= 40) {
             char line[200];
             wsprintfA(line,
-                      "[combat] ASSASSINFIX b8=%d in=%d out=%d extra=%d seenAgo=%u n=%d k=%d\r\n",
+                      "[combat] ASSASSINFIX b8=%d in=%d out=%d extra=%d x2=%d seenAgo=%u n=%d k=%d\r\n",
                       b8, before, static_cast<int>(*dmg), pct,
+                      g_assassinBonus < 0 ? 1 : 0,
                       now - g_assassinPassiveTick, FrameInt(f, 0x20),
                       static_cast<int>(k));
             OutputDebugStringA(line);
