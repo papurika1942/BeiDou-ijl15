@@ -15,6 +15,27 @@ char BossHP::aBossHpUIToolTip[1304];
 double BossHP::dBossHpPercentage = 0;
 bool BossHP::Enabled = true;
 int BossHP::PercentOffsetY = 37;
+int BossHP::ShowHpValue = 0; // R39/R40 baseline: percentage only; TIER>=41 reads config
+int BossHP::nBossHp = 0;
+int BossHP::nBossHpMax = 0;
+
+// R104: format an int with thousands separators (e.g. 1234567 -> "1,234,567").
+// Boss HP can reach seven digits, so sToolTip[20] in the old code was too small
+// once numbers are appended; the caller now uses a 64-byte buffer.
+static void FormatHpWithCommas(char* out, size_t cap, int value) {
+	char digits[16];
+	_itoa_s(value, digits, 10);
+	const size_t len = strlen(digits);
+	size_t w = 0;
+	for (size_t i = 0; i < len && w + 1 < cap; ++i) {
+		if (i > 0 && (len - i) % 3 == 0) {
+			out[w++] = ',';
+			if (w + 1 >= cap) break;
+		}
+		out[w++] = digits[i];
+	}
+	out[w] = '\0';
+}
 
 void BossHP::Hook() { // main method
 	HookInternal();
@@ -82,13 +103,23 @@ void BossHP::HookDisposeField() {
 
 void BossHP::DrawBossHpNumberIfNeed() {
 	if (dBossHpPercentage > 0) {
-		char sToolTip[20];
-		sprintf_s(sToolTip, "%.2f%%", dBossHpPercentage);
+		char sToolTip[64];
+		if (ShowHpValue && nBossHpMax > 0) {
+			char cur[24], max[24];
+			FormatHpWithCommas(cur, sizeof(cur), nBossHp);
+			FormatHpWithCommas(max, sizeof(max), nBossHpMax);
+			sprintf_s(sToolTip, "%s/%s (%.2f%%)", cur, max, dBossHpPercentage);
+		}
+		else {
+			sprintf_s(sToolTip, "%.2f%%", dBossHpPercentage);
+		}
 		BossHP::SetToolTip_String((int)&aBossHpUIToolTip, GetMiniMapWidth(), PercentOffsetY, sToolTip);
 	}
 }
 
 void BossHP::DrawBossHpNumber(int nHP, int nMaxHP) {
+	nBossHp = nHP;
+	nBossHpMax = nMaxHP;
 	if (nHP > 0) {
 		dBossHpPercentage = static_cast<double>(nHP) / nMaxHP * 100.0;
 	}
@@ -100,6 +131,8 @@ void BossHP::DrawBossHpNumber(int nHP, int nMaxHP) {
 
 void BossHP::DisposeBossHpNumber() {
 	dBossHpPercentage = 0;
+	nBossHp = 0;
+	nBossHpMax = 0;
 	BossHP::ClearToolTip((int)&aBossHpUIToolTip);
 }
 

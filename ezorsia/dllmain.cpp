@@ -327,6 +327,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::QuickSlotY = reader.GetInteger("quickslot", "QuickSlotY", 0);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
 			BossHP::PercentOffsetY = reader.GetInteger("bosshp", "PercentOffsetY", 37);
+			// R104: opt-in absolute HP numbers; default 0 keeps old tooltip intact.
+			BossHP::ShowHpValue = reader.GetInteger("bosshp", "ShowHpValue", 0);
 #endif
 		}
 
