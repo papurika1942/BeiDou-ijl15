@@ -109,11 +109,49 @@ static int g_mesoAttackCd = -1;
 // before any earlier multiplier, so when the two diverge a crit row prints
 // BELOW an uncritted one. Default 1.
 static int g_critFix = 1;
+// [optional] assassinCharge (R51 A6): >0 = force the 4221001 follow-up charge
+// multiplier to this fixed integer percent (130 => x1.30), 0 = native. Quick
+// test for the time=0 theory: the final blow reads [ebx+0xec]=1 and loses x1.30.
+static int g_assassinCharge = 0;
+// [optional] R55 experiment gates, all default 0 (nothing is patched).
+//   assassinChargeProbe = 1 : arm the three 4221001 samplers (0x7901DD /
+//                             0x79028F / 0x790312) that print CPROBE lines.
+//   assassinPreProbe    = 1 : arm the two pre-requisite observers
+//                             (0x950747 dispatch / 0x97DD39 skill send).
+//   assassinPreBypass   = 1 : NOP the skill-scoped `je 0x950AE8` at 0x950C8C.
+static int g_assassinChargeProbe = 0;
+static int g_assassinPreProbe = 0;
+static int g_assassinPreBypass = 0;
+// [optional] assassinGuard (R65 A15): 1 = when [obj+0x200] (the integrity
+// check value 0x416563 compares against) is 0, skip the whole 4221001 charge
+// block instead of letting 0xA60BB7 throw (that throw is the CODE5 crash).
+// 0 = untouched. The native path is preserved whenever the value is present.
+static int g_assassinGuard = 0;
+// [optional] assassinBonus (R56 A11): 0 = observe only. >0 = for 4221001 rows
+// whose [ebp-8] is still the charge value (the finisher, which skips the WZ
+// 130% block at 0x790362), multiply the damage by assassinBonus/100 so the
+// fourth hit matches the other three. 130 reproduces the native 1.30.
+static int g_assassinBonus = 0;
+// [optional] skillBufProbe (R58 A13): 1 = hook 0x96004b (the only site that
+// reads BOTH a skill id and a buff value) and log {id, value, caller}. Pure
+// observer, no writes; used to decide whether the Dark Sight admission gate is
+// the data-driven buff query or something earlier. 0 = off.
+static int g_skillBufProbe = 0;
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
 // skill. Daggers return 0/0 from that call, so a 420 is unchanged. Default 1.
 static int g_assassinNative = 1;
+// R68 rush probe: log command=8 dash segments in client movement packets.
+static int g_assassinRushProbe = 0;
+static int g_assassinDashClamp = 1;   // R111: 1 = clamp the 150px final-hit lunge
+// R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
+// rewriting the packet endpoint + local coordinate back to the segment start.
+static int g_assassinNoRush = 0;
+// R99: the R95/R96 dash cave switches (assassinLungeProbe / assassinNoLunge)
+// are retired. The cave target was proven dead in R96 and the R97 rewrite
+// crashed the client, so both keys are now ignored if still present in a
+// stale config.
 // R42 (ZiMo v2 native patches): all four are gameplay-changing exe byte
 // patches lifted from ZiMo ijl15.dll 0x10011820. They are OFF by default so a
 // merged dll + stock config stays bit-identical to the R41 baseline. Every
@@ -124,6 +162,84 @@ static bool g_banFist = false;
 static bool g_strengthenSewer = false;
 static bool g_unStopAttack = false;
 static bool g_unlockSP = false;
+static bool g_autoFlashJump = false; // R105: [flashjump] AutoFlashJump, off by default
+
+// R105: auto flash-jump (double-tap jump -> DoActiveSkill 4111006).
+// Lifted from flarum 0321 (post 2525) verbatim in mechanism; only jobs 411/412.
+// Off by default; hook is only installed when [flashjump] AutoFlashJump=1.
+// NOTE: the up-arrow instant-rise half (0x96C031) is NOT implemented here:
+// 0321 author confirmed no code for it and there is no arrow-key state source.
+namespace FlashJump {
+	constexpr DWORD kJump = 0x0094C383;          // CUserLocal::Jump (hook target)
+	constexpr DWORD kDoActiveSkill = 0x00966F7A; // called, not hooked (PatchSite owns it)
+	constexpr DWORD kClientTick = 0x00987257;
+	constexpr size_t kJobCodeVtableOffset = 16;
+	constexpr int kSkillId = 4111006;
+	constexpr int kMinGapMs = 40;
+	constexpr int kMaxGapMs = 320;
+	constexpr int kRearmGapMs = 120;
+
+	using GetJobCodeFn = int(__thiscall*)(void*);
+	using JumpFn = int(__thiscall*)(void*, int);
+	using DoActiveSkillFn = int(__thiscall*)(void*, int, int, int*);
+	using ClientTickFn = int(*)();
+
+	static JumpFn s_jump = reinterpret_cast<JumpFn>(kJump);
+	static DoActiveSkillFn s_doActiveSkill = reinterpret_cast<DoActiveSkillFn>(kDoActiveSkill);
+	static ClientTickFn s_clientTick = reinterpret_cast<ClientTickFn>(kClientTick);
+	static void* s_lastUser = nullptr;
+	static int s_lastJumpTick = 0;
+	static int s_lastFlashTick = 0;
+
+	static int GetJobCode(void* pUser) {
+		if (!pUser) return -1;
+		auto vtable = *reinterpret_cast<uintptr_t**>(pUser);
+		if (!vtable) return -1;
+		auto fn = reinterpret_cast<GetJobCodeFn>(vtable[kJobCodeVtableOffset]);
+		return fn ? fn(pUser) : -1;
+	}
+
+	static void TryFlashJump(void* pUser) {
+		const int job = GetJobCode(pUser);
+		if (job != 411 && job != 412) {
+			s_lastUser = pUser;
+			s_lastJumpTick = 0;
+			return;
+		}
+		if (s_lastUser != pUser) {
+			s_lastUser = pUser;
+			s_lastJumpTick = 0;
+			s_lastFlashTick = 0;
+		}
+		const int now = s_clientTick();
+		if (now - s_lastFlashTick < kRearmGapMs) {
+			s_lastJumpTick = now;
+			return;
+		}
+		const int gap = now - s_lastJumpTick;
+		s_lastJumpTick = now;
+		if (s_lastJumpTick <= 0 || gap < kMinGapMs || gap > kMaxGapMs) return;
+		int nativeResult = 0;
+		const int r = s_doActiveSkill(pUser, kSkillId, 0, &nativeResult);
+		if (r != 0 || nativeResult == 3) {
+			s_lastFlashTick = now;
+			s_lastJumpTick = 0;
+		}
+	}
+
+	static int __fastcall JumpHook(void* pUser, void* /*edx*/, int a2) {
+		const int result = s_jump(pUser, a2);
+		if (!pUser) return result;
+		__try { TryFlashJump(pUser); }
+		__except (EXCEPTION_EXECUTE_HANDLER) { }
+		return result;
+	}
+
+	static void Install() {
+		Memory::SetHook(true, reinterpret_cast<void**>(&s_jump),
+			reinterpret_cast<void*>(JumpHook));
+	}
+}
 
 // Verify n bytes at va match expected. Direct read is safe (exe .text is
 // readable); writes go through Memory::WriteXxx which handles VirtualProtect.
@@ -134,6 +250,143 @@ static bool R42VerifyBytes(DWORD va, const unsigned char* expected, int n)
 		if (p[i] != expected[i]) return false;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// R107: equipment comparison in the inventory tooltip.
+// Re-implemented from the closed-source ZiMo ijl15.dll, which hooks the very
+// same instruction. The original installs a detour at 0x008F5D73 (the four
+// instructions that hand the tooltip text off to CUIToolTip), looks up the
+// item that occupies the same body part in the equipped slots, and draws a
+// SECOND tooltip panel for it.
+//
+// What the ZiMo build does, decoded from 0x10011B70 / 0x100149D0 / 0x10010B20:
+//   itemId  = ToInt(content + 0x0C)            (ZXString member, encrypted)
+//   inv     = *(void**)(*(void**)0x00BE7918 + 0x20B8)
+//   job     = *(unsigned char*)(inv + 0x11)
+//   part    = GetBodyPart(itemId, job, &out, 0)     (exe 0x004606A0)
+//   slot    = *(void**)(inv + 0xEB + part * 8)      (part in 1..16)
+//   if (slot is an equippable id) SetToolTipItem(this, p1, p2, slot, content,0,0)
+//
+// Every helper above already lives in BeiDou.exe at a fixed address, so this
+// is a port of the CALL GRAPH, not a byte copy of the ZiMo blob. Nothing is
+// written to the exe except the single 12-byte detour.
+//
+// Off by default ([optional] equipCompareInInventory). Guarded by __try: a
+// wrong assumption about the content-object layout degrades to "no second
+// panel" instead of crashing the client.
+static bool g_equipCompare = false;
+
+namespace EquipCompare {
+	constexpr DWORD kToolTipSite    = 0x008F5D73; // push eax / push [ebp+0xc] / push [ebp+8] / call
+	constexpr DWORD kSiteResume     = 0x008F5D7F; // first instruction after the 12 hooked bytes
+	constexpr DWORD kSetToolTipText = 0x008E8252; // CUIToolTip::SetToolTipText(this, p1, p2, content)
+	constexpr DWORD kSetToolTipItem = 0x008EBA5B; // CUIToolTip::SetToolTipItem(this, p1, p2, slot, content, 0, 0)
+	constexpr DWORD kItemToInt      = 0x0042873D; // encrypted ZXString member -> int
+	constexpr DWORD kItemBodyPart   = 0x004606A0; // (itemId, jobByte, &out, 0) -> body part
+	constexpr DWORD kCwvsContext    = 0x00BE7918; // global context singleton
+	constexpr int   kInventoryOff   = 0x20B8;     // context -> equipped-slot container
+	constexpr int   kJobByteOff     = 0x11;       // container -> job code (byte)
+	constexpr int   kSlotBase       = 0xEB;       // container -> slot[1]
+	constexpr int   kSlotStride     = 8;          // sizeof(slot pointer)
+	constexpr int   kContentIdA     = 0x0C;       // content -> itemId (equipped view)
+	constexpr int   kContentIdB     = 0x18;       // content -> itemId (inventory view)
+	constexpr int   kSelfFromFrame  = -0x1C;      // [ebp-0x1C] holds the CUIToolTip instance
+
+	inline bool IsEquipId(int id) { return id >= 1000000 && id <= 1999999; }
+
+	inline int ReadItemId(int objectAddr, int memberOff) {
+		typedef int(__fastcall* ToIntFn)(void*, void*);
+		return reinterpret_cast<ToIntFn>(kItemToInt)(
+			reinterpret_cast<void*>(objectAddr + memberOff), nullptr);
+	}
+
+	inline bool ReadAnyEquipId(void* object, int* out) {
+		if (!object) return false;
+		const int base = reinterpret_cast<int>(object);
+		int id = ReadItemId(base, kContentIdA);
+		if (!IsEquipId(id)) id = ReadItemId(base, kContentIdB);
+		if (!IsEquipId(id)) return false;
+		*out = id;
+		return true;
+	}
+}
+
+// Called from EquipCompareCave with the original eax (content object) and ebp.
+// (frame is the caller's ebp; [frame+8] / [frame+0xc] are the two tooltip keys
+// and [frame-0x1c] is the CUIToolTip instance the text is being set on.)
+extern "C" void EquipCompare_OnToolTip(void* content, void* frame) {
+	if (!g_equipCompare || !content || !frame) return;
+	__try {
+		int itemId = 0;
+		if (!EquipCompare::ReadAnyEquipId(content, &itemId)) return;
+
+		void* ctx = *reinterpret_cast<void**>(EquipCompare::kCwvsContext);
+		if (!ctx) return;
+		void* inv = *reinterpret_cast<void**>(reinterpret_cast<char*>(ctx) + EquipCompare::kInventoryOff);
+		if (!inv) return;
+
+		const int job = *reinterpret_cast<unsigned char*>(reinterpret_cast<char*>(inv) + EquipCompare::kJobByteOff);
+		int part = 0;
+		typedef void(__cdecl* BodyPartFn)(int, int, int*, int);
+		reinterpret_cast<BodyPartFn>(EquipCompare::kItemBodyPart)(itemId, job, &part, 0);
+		if (part < 1 || part > 16) return;
+
+		void* slot = *reinterpret_cast<void**>(
+			reinterpret_cast<char*>(inv) + EquipCompare::kSlotBase + part * EquipCompare::kSlotStride);
+		if (!slot) return;
+
+		int equippedId = 0;
+		if (!EquipCompare::ReadAnyEquipId(slot, &equippedId)) return;
+
+		void* self = *reinterpret_cast<void**>(reinterpret_cast<char*>(frame) + EquipCompare::kSelfFromFrame);
+		if (!self) return;
+
+		const int key1 = *reinterpret_cast<int*>(reinterpret_cast<char*>(frame) + 0x08);
+		const int key2 = *reinterpret_cast<int*>(reinterpret_cast<char*>(frame) + 0x0C);
+
+		typedef void(__fastcall* SetItemFn)(void*, void*, int, int, void*, void*, int, int);
+		reinterpret_cast<SetItemFn>(EquipCompare::kSetToolTipItem)(
+			self, nullptr, key1, key2, slot, content, 0, 0);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { }
+}
+
+// Naked shim: run the comparison, then replay the four original instructions
+// (push eax / push [ebp+0xc] / push [ebp+8] / call SetToolTipText) and resume
+// the client at 0x008F5D7F. ecx (the CUIToolTip instance) must survive the
+// call, hence pushad/popad; eax is the content object the original pushed.
+__declspec(naked) void EquipCompareCave() {
+	__asm {
+		pushad
+		pushfd
+		push ebp
+		push eax
+		call EquipCompare_OnToolTip
+		add  esp, 8
+		popfd
+		popad
+		push eax
+		push dword ptr[ebp + 0x0c]
+		push dword ptr[ebp + 0x08]
+		mov  eax, 0x008E8252
+		call eax
+		mov  eax, 0x008F5D7F
+		jmp  eax
+	}
+}
+
+static void InstallEquipCompare() {
+	// The stock client emits exactly these 12 bytes; anything else means a
+	// different build, so skip rather than detour into the unknown.
+	static const unsigned char kExpected[12] = {
+		0x50, 0xFF, 0x75, 0x0C, 0xFF, 0x75, 0x08, 0xE8, 0xD3, 0x24, 0xFF, 0xFF
+	};
+	if (!R42VerifyBytes(EquipCompare::kToolTipSite, kExpected, 12)) {
+		std::cout << "[fusion] equipCompare: site bytes mismatch, skipped" << std::endl;
+		return;
+	}
+	Memory::CodeCave(reinterpret_cast<void*>(EquipCompareCave), EquipCompare::kToolTipSite, 7);
+	std::cout << "[fusion] equipCompare armed" << std::endl;
 }
 
 static void ApplyNativePatches(bool banFist, bool strengthenSewer,
@@ -202,6 +455,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 	switch (ul_reason_for_call) {
 	case DLL_PROCESS_ATTACH:
 	{
+		// R92b: unconditional banner, independent of config parsing. If DebugView
+		// does not show this line the dll under test is NOT this build (or the
+		// capture started too late), and every other conclusion from the run is
+		// void. Costs one line per process.
+		OutputDebugStringA("[com] ==== dll attach " __DATE__ " " __TIME__ " ====\r\n");
 		//CreateConsole();	//console for devs, use this to log stuff if you want
 		INIReader reader("config.ini");
 		if (reader.ParseError() == 0) {
@@ -244,7 +502,27 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_mesoAttack = reader.GetInteger("optional", "mesoAttack", 0);
 			g_mesoAttackCd = reader.GetInteger("optional", "mesoAttackCd", -1);
 			g_critFix = reader.GetInteger("optional", "critFix", 1);
+			g_assassinCharge = reader.GetInteger("optional", "assassinCharge", 0);
+			g_assassinChargeProbe = reader.GetInteger("optional", "assassinChargeProbe", 0);
+			g_assassinPreProbe = reader.GetInteger("optional", "assassinPreProbe", 0);
+			g_assassinPreBypass = reader.GetInteger("optional", "assassinPreBypass", 0);
+			g_assassinGuard = reader.GetInteger("optional", "assassinGuard", 0);
+			g_assassinBonus = reader.GetInteger("optional", "assassinBonus", 0);
+			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
+			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
+			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
+			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
+			// R90: PCOM create-object probe. Must be armed BEFORE the
+			// PcCreateObject hooks further down, because the WZ namespace is
+			// mounted immediately after those hooks go live. Inert by default.
+			ComProbe::SetOn(reader.GetInteger("optional", "comProbe", 0) != 0);
+			// R91b: say out loud whether the probe is armed. Without this line an
+			// empty [com] log is ambiguous -- it could mean "config not replaced"
+			// or "hook never installed", and chasing the wrong one costs a run.
+			ComProbe::Emit(ComProbe::IsOn()
+				? "[com] R92 build " __DATE__ " " __TIME__ " probe ARMED (comProbe=1)\r\n"
+				: "[com] R92 build " __DATE__ " " __TIME__ " probe disarmed (comProbe missing or 0)\r\n");
 			// R42: gameplay byte patches, default false (紫陌 config sets them true).
 			g_banFist = reader.GetBoolean("optional", "banFist", false);
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
@@ -264,17 +542,41 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::EnableLongSlot = reader.GetBoolean("quickslot", "EnableLongSlot", true);
 			Client::QuickSlotX = reader.GetInteger("quickslot", "QuickSlotX", 0);
 			Client::QuickSlotY = reader.GetInteger("quickslot", "QuickSlotY", 0);
+			// R104: hit-test Y base micro-adjust; default 0 = old behavior.
+			Client::QuickSlotHitY = reader.GetInteger("quickslot", "QuickSlotHitY", 0);
+			// R105: auto flash-jump (double-tap), off by default.
+			g_autoFlashJump = reader.GetBoolean("flashjump", "AutoFlashJump", false);
+			// R107: second tooltip panel comparing against the equipped item.
+			g_equipCompare = reader.GetBoolean("optional", "equipCompareInInventory", false);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
 			BossHP::PercentOffsetY = reader.GetInteger("bosshp", "PercentOffsetY", 37);
+			// R104: opt-in absolute HP numbers; default 0 keeps old tooltip intact.
+			BossHP::ShowHpValue = reader.GetInteger("bosshp", "ShowHpValue", 0);
 #endif
 		}
 
 		Hook_CreateMutexA(true); //multiclient //ty darter, angel, and alias!
 		HookCreateWindowExA(true); //default ezorsia
 		HookGetModuleFileName(true); //default ezorsia
-		HookPcCreateObject_IWzResMan(true);
-		HookPcCreateObject_IWzNameSpace(true);
-		HookPcCreateObject_IWzFileSystem(true);
+		// R92b: Detours attach results. A silent attach failure used to look
+		// exactly like "the client never creates these objects", which cost two
+		// runs. Report them while we still have the probe armed.
+		{
+			// R99 baseline: only attached while comProbe=1. R94 proved the WZ
+			// property layer never passes through these factories, so with the
+			// probe off there is nothing to gain and one Detours trampoline per
+			// factory to pay for.
+			const bool wantCom = ComProbe::IsOn();
+			const bool hResMan = wantCom ? HookPcCreateObject_IWzResMan(true) : false;
+			const bool hNameSpace = wantCom ? HookPcCreateObject_IWzNameSpace(true) : false;
+			const bool hFileSystem = wantCom ? HookPcCreateObject_IWzFileSystem(true) : false;
+			if (ComProbe::IsOn()) {
+				char hookLine[160];
+				wsprintfA(hookLine, "[com] hooks ResMan=%d NameSpace=%d FileSystem=%d\r\n",
+					hResMan ? 1 : 0, hNameSpace ? 1 : 0, hFileSystem ? 1 : 0);
+				ComProbe::Emit(hookLine);
+			}
+		}
 		HookCWvsApp__Dir_BackSlashToSlash(true);
 		HookCWvsApp__Dir_upDir(true);
 		Hookbstr_ctor(true);
@@ -286,7 +588,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		HookSaveGlobal(true);
 		HookHpMpAlertRecv(true);
 		if (g_damageInject != 0) {
-			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix)) {
+			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe, g_assassinGuard)) {
 				std::cout << "[combat] damage cave install FAILED" << std::endl;
 			}
 		} else {
@@ -307,6 +609,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			<< std::endl;
 #endif
 		HookSelectCharMacFix(true);
+		SetRushProbe(g_assassinRushProbe != 0);
+		SetAssassinDashClamp(g_assassinDashClamp);
+		SetRushNoRush(g_assassinNoRush);
+		// R99 baseline: the R95~R97 dash probes (multi-row builder cave, packet
+		// site cave, hardware write breakpoints) are gone. R97's Dr/VEH scheme
+		// crashed the client on landing, and R95/R96 proved the builder is not
+		// even on the assassinate path. Nothing to arm here.
 		//Hook_get_unknown(true);
 		//Hook_get_resource_object(true); //helper function hooks  //ty teto for helping me get started
 		//Hook_com_ptr_t_IWzProperty__ctor(true);
@@ -334,6 +643,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 #if FUSION_TIER >= 41
 		if (BossHP::Enabled) {
 			BossHP::Hook();
+		}
+		// R105: opt-in auto flash-jump. Off by default (no hook = bit-identical).
+		if (g_autoFlashJump) {
+			FlashJump::Install();
+		}
+		// R107: opt-in equipment comparison panel. Off by default (no detour).
+		if (g_equipCompare) {
+			InstallEquipCompare();
 		}
 #else
 		BossHP::Hook(); // R39 baseline: unconditional
