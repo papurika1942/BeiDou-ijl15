@@ -1,0 +1,101 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (7af32bb4).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzArchive.tlh
+//
+// C++ source equivalent of Win32 type library IWzArchive.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("3c39b9aa-18cc-408c-8716-c4fb2117266e"))
+/* interface */ IWzArchive;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzArchive, __uuidof(IWzArchive));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("3c39b9aa-18cc-408c-8716-c4fb2117266e"))
+IWzArchive : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getloading))
+    int loading;
+    __declspec(property(get=GetabsoluteUOL,put=PutabsoluteUOL))
+    _bstr_t absoluteUOL;
+    __declspec(property(get=Getposition))
+    unsigned int position;
+    __declspec(property(get=Getcontext,put=Putcontext))
+    _variant_t context;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    int Getloading ( );
+    HRESULT Read (
+        unsigned char * pv,
+        unsigned int cb,
+        unsigned int * pcbRead );
+    HRESULT Write (
+        unsigned char * pBuffer,
+        unsigned int cb,
+        unsigned int * pcbWritten );
+    _bstr_t GetabsoluteUOL ( );
+    void PutabsoluteUOL (
+        _bstr_t pVal );
+    unsigned int Getposition ( );
+    _variant_t Getcontext ( );
+    void Putcontext (
+        const _variant_t & pvContext );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_loading (
+        /*[out,retval]*/ int * pbLoading ) = 0;
+      virtual HRESULT __stdcall raw_Read (
+        /*[out]*/ unsigned char * pv,
+        /*[in]*/ unsigned int cb,
+        /*[out]*/ unsigned int * pcbRead ) = 0;
+      virtual HRESULT __stdcall raw_Write (
+        /*[in]*/ unsigned char * pBuffer,
+        /*[in]*/ unsigned int cb,
+        /*[out]*/ unsigned int * pcbWritten ) = 0;
+      virtual HRESULT __stdcall get_absoluteUOL (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall put_absoluteUOL (
+        /*[in]*/ BSTR pVal ) = 0;
+      virtual HRESULT __stdcall get_position (
+        /*[out,retval]*/ unsigned int * puPos ) = 0;
+      virtual HRESULT __stdcall get_context (
+        /*[out,retval]*/ VARIANT * pvContext ) = 0;
+      virtual HRESULT __stdcall put_context (
+        /*[in]*/ VARIANT pvContext ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzArchive.tli"
+
+#pragma pack(pop)

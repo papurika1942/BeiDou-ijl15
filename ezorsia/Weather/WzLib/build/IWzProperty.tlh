@@ -1,0 +1,96 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (df0d42aa).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzProperty.tlh
+//
+// C++ source equivalent of Win32 type library IWzProperty.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("986515d9-0a0b-4929-8b4f-718682177b92"))
+/* interface */ IWzProperty;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzProperty, __uuidof(IWzProperty));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("986515d9-0a0b-4929-8b4f-718682177b92"))
+IWzProperty : IWzSerialize
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getitem,put=Putitem))
+    _variant_t item[];
+    __declspec(property(get=Get_NewEnum))
+    IUnknownPtr _NewEnum;
+    __declspec(property(get=Getcount))
+    unsigned int count;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    _variant_t Getitem (
+        _bstr_t sPath );
+    void Putitem (
+        _bstr_t sPath,
+        const _variant_t & pvValue );
+    IUnknownPtr Get_NewEnum ( );
+    unsigned int Getcount ( );
+    HRESULT Add (
+        _bstr_t sName,
+        const _variant_t & vValue,
+        const _variant_t & bNoReplace = vtMissing );
+    HRESULT Remove (
+        _bstr_t sName );
+    HRESULT Import (
+        _bstr_t sText );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_item (
+        /*[in]*/ BSTR sPath,
+        /*[out,retval]*/ VARIANT * pvValue ) = 0;
+      virtual HRESULT __stdcall put_item (
+        /*[in]*/ BSTR sPath,
+        /*[in]*/ VARIANT pvValue ) = 0;
+      virtual HRESULT __stdcall get__NewEnum (
+        /*[out,retval]*/ IUnknown * * pVal ) = 0;
+      virtual HRESULT __stdcall get_count (
+        /*[out,retval]*/ unsigned int * pVal ) = 0;
+      virtual HRESULT __stdcall raw_Add (
+        /*[in]*/ BSTR sName,
+        /*[in]*/ VARIANT vValue,
+        /*[in]*/ VARIANT bNoReplace = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_Remove (
+        /*[in]*/ BSTR sName ) = 0;
+      virtual HRESULT __stdcall raw_Import (
+        /*[in]*/ BSTR sText ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzProperty.tli"
+
+#pragma pack(pop)

@@ -1,0 +1,96 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (6cce1192).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzUOL.tlh
+//
+// C++ source equivalent of Win32 type library IWzUOL.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("f945bf59-d1ec-45e8-8bd9-3dd11ac1a48a"))
+/* interface */ IWzUOL;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzUOL, __uuidof(IWzUOL));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("f945bf59-d1ec-45e8-8bd9-3dd11ac1a48a"))
+IWzUOL : IWzSerialize
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetUOL,put=PutUOL))
+    _bstr_t UOL;
+    __declspec(property(get=GetfilePath))
+    _bstr_t filePath;
+    __declspec(property(get=GetclassName))
+    _bstr_t className;
+    __declspec(property(get=GetlocalUOL))
+    _bstr_t localUOL;
+    __declspec(property(get=GetcurrentDirectory,put=PutcurrentDirectory))
+    _bstr_t currentDirectory;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT Init (
+        _bstr_t sUOL,
+        const _variant_t & vCurrentDirectory = vtMissing );
+    _bstr_t GetUOL ( );
+    void PutUOL (
+        _bstr_t pVal );
+    _bstr_t GetfilePath ( );
+    _bstr_t GetclassName ( );
+    _bstr_t GetlocalUOL ( );
+    _bstr_t GetcurrentDirectory ( );
+    void PutcurrentDirectory (
+        _bstr_t pVal );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_Init (
+        /*[in]*/ BSTR sUOL,
+        /*[in]*/ VARIANT vCurrentDirectory = vtMissing ) = 0;
+      virtual HRESULT __stdcall get_UOL (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall put_UOL (
+        /*[in]*/ BSTR pVal ) = 0;
+      virtual HRESULT __stdcall get_filePath (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall get_className (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall get_localUOL (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall get_currentDirectory (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall put_currentDirectory (
+        /*[in]*/ BSTR pVal ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzUOL.tli"
+
+#pragma pack(pop)

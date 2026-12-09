@@ -1,0 +1,167 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (1122bead).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzNameSpace.tlh
+//
+// C++ source equivalent of Win32 type library IWzNameSpace.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("a0b5164f-f89b-41b8-8264-15371fd02b4c"))
+/* interface */ IWzNameSpaceProperty;
+struct __declspec(uuid("2aeeeb36-a4e1-4e2b-8f6f-2e7bdec5c53d"))
+/* interface */ IWzNameSpace;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzNameSpaceProperty, __uuidof(IWzNameSpaceProperty));
+_COM_SMARTPTR_TYPEDEF(IWzNameSpace, __uuidof(IWzNameSpace));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("a0b5164f-f89b-41b8-8264-15371fd02b4c"))
+IWzNameSpaceProperty : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getitem))
+    _variant_t item[];
+    __declspec(property(get=Getname))
+    _bstr_t name;
+    __declspec(property(get=Getpath))
+    _bstr_t path;
+    __declspec(property(get=Getsize))
+    _variant_t size;
+    __declspec(property(get=Getchecksum))
+    int checksum;
+    __declspec(property(get=Getproperty))
+    _variant_t property[];
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    _variant_t Getitem (
+        const _variant_t & vAux = vtMissing );
+    _bstr_t Getname ( );
+    _bstr_t Getpath ( );
+    _variant_t Getsize ( );
+    int Getchecksum ( );
+    _variant_t Getproperty (
+        _bstr_t sPropName );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_item (
+        /*[in]*/ VARIANT vAux,
+        /*[out,retval]*/ VARIANT * pvObj ) = 0;
+      virtual HRESULT __stdcall get_name (
+        /*[out,retval]*/ BSTR * psVal ) = 0;
+      virtual HRESULT __stdcall get_path (
+        /*[out,retval]*/ BSTR * psVal ) = 0;
+      virtual HRESULT __stdcall get_size (
+        /*[out,retval]*/ VARIANT * pvVal ) = 0;
+      virtual HRESULT __stdcall get_checksum (
+        /*[out,retval]*/ int * pnVal ) = 0;
+      virtual HRESULT __stdcall get_property (
+        /*[in]*/ BSTR sPropName,
+        /*[out,retval]*/ VARIANT * pvVal ) = 0;
+};
+
+struct __declspec(uuid("2aeeeb36-a4e1-4e2b-8f6f-2e7bdec5c53d"))
+IWzNameSpace : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getitem))
+    _variant_t item[];
+    __declspec(property(get=Getproperty))
+    IWzNameSpacePropertyPtr property[][];
+    __declspec(property(get=Get_NewEnum))
+    IUnknownPtr _NewEnum;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    _variant_t Getitem (
+        _bstr_t sPath );
+    IWzNameSpacePropertyPtr Getproperty (
+        _bstr_t sPath,
+        const _variant_t & vpPathUsed = vtMissing );
+    IUnknownPtr Get_NewEnum ( );
+    HRESULT Mount (
+        _bstr_t sPath,
+        struct IWzNameSpace * pDown,
+        int nPriority );
+    HRESULT Unmount (
+        _bstr_t sPath,
+        const _variant_t & vDown );
+    HRESULT _OnMountEvent (
+        struct IWzNameSpace * pUp,
+        struct IWzNameSpace * pRoot,
+        _bstr_t sLocation,
+        int nState );
+    _variant_t _OnGetLocalObject (
+        int nIndex,
+        _bstr_t sPath,
+        int * pnPathUsed );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_item (
+        /*[in]*/ BSTR sPath,
+        /*[out,retval]*/ VARIANT * pvObj ) = 0;
+      virtual HRESULT __stdcall get_property (
+        /*[in]*/ BSTR sPath,
+        /*[in]*/ VARIANT vpPathUsed,
+        /*[out,retval]*/ struct IWzNameSpaceProperty * * ppVal ) = 0;
+      virtual HRESULT __stdcall get__NewEnum (
+        /*[out,retval]*/ IUnknown * * pVal ) = 0;
+      virtual HRESULT __stdcall raw_Mount (
+        /*[in]*/ BSTR sPath,
+        /*[in]*/ struct IWzNameSpace * pDown,
+        /*[in]*/ int nPriority ) = 0;
+      virtual HRESULT __stdcall raw_Unmount (
+        /*[in]*/ BSTR sPath,
+        /*[in]*/ VARIANT vDown ) = 0;
+      virtual HRESULT __stdcall raw__OnMountEvent (
+        /*[in]*/ struct IWzNameSpace * pUp,
+        /*[in]*/ struct IWzNameSpace * pRoot,
+        /*[in]*/ BSTR sLocation,
+        /*[in]*/ int nState ) = 0;
+      virtual HRESULT __stdcall raw__OnGetLocalObject (
+        /*[in]*/ int nIndex,
+        /*[in]*/ BSTR sPath,
+        /*[in,out]*/ int * pnPathUsed,
+        /*[out,retval]*/ VARIANT * pvRet ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzNameSpace.tli"
+
+#pragma pack(pop)

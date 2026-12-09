@@ -2,6 +2,7 @@
 #include "fusion_tier.h"
 #include "CombatDamage.h"
 #include "CombatHooks.h"
+#include "BossMobIds.h"   // generated: 861 boss template ids from server WZ (info/boss=1)
 
 // CombatDamage.cpp - damage pipeline injection (client side).
 //
@@ -45,6 +46,9 @@
 
 volatile long g_caveHits = 0;
 volatile long g_probePrinted = 0;
+volatile long g_bossLocalLogHits = 0;   // R? BOSS-local probe budget (max 20 lines/session)
+volatile long g_mistDiagHits = 0;       // R221 mist-bonus diagnostic budget (max 20 lines/session)
+volatile long g_idefDiagHits = 0;       // R222 idef diagnostic budget (max 20 lines/session)
 int g_probeEnabled = 0;
 long g_probeBudget = 40;
 // damageProbe < 0 means "print every row, including no-op rows", which is the
@@ -141,6 +145,214 @@ static unsigned int NextRand() {
 //   g_combat[2] finalPct  : finalDamagePercent, factor (1 + finalPct/100).
 //   R23: scheme B adds [0]/[1] to the NATIVE accumulators before the native
 //   roll. Those two values must NOT be consumed in this cave.
+// idef / mist: per-hit context cached at post-prologue entry caves.
+// 0 means "no mob / no valid skill", which disables both P2M multipliers.
+volatile int g_curMobLevel = 0;
+volatile int g_curSkillId = 0;
+
+// R217 22:19: per-hit mob OBJECT pointer (CMob base), cached next to the level.
+// P1/P2 entry caves compute it as [ebp+0x18] - 0x1A0. Paired CE proof on the
+// same hit: at 0x95682C EAX = 3169E32C (pool idx2), at 0x791625 the callee's
+// [ebp+0x18] = 3169E4CC = EAX + 0x1A0. 0 = unknown / not a mob this frame.
+volatile unsigned int g_curMob = 0;
+
+// R222 probe: raw A = [ebp+0x18] captured by the entry caves. P2M cannot see
+// the frame, so the caves publish it here and IDEFDIAG prints it. Diagnostic
+// only — never read on the behaviour path.
+volatile unsigned int g_mobCtxA = 0;
+
+// CMob field offsets (WAND_EXT layout, verified on this exe; see MEMORY/R215).
+#define MOB_OFF_X    0x510   // int, world x (plaintext)
+#define MOB_OFF_Y    0x514   // int, world y (plaintext, can be negative)
+#define MOB_OFF_TPL  0x188   // CMobTemplate*
+
+// Template id triple lives at [tpl + 0xC] (src / raw / chk).
+#define MOB_TPL_ID   0x0C
+
+// ---------------------------------------------------------------------------
+// Poison-mist linked damage (client-side local prediction only).
+//
+// Server-side `resolveMistBonus` (AbstractDealDamageHandler) is the authority:
+//   - attack skill in MIST_BONUS_SKILLS = {2111002,2111006,2121003,
+//     2121006,2121007,12111006}  (all fire/mage skills -> C1/S2 path)
+//   - an active MIST owned by the SAME player (owner cid == player cid)
+//   - its source skill in MIST_SOURCE_SKILLS = {2111003 poison, 12111005 flame}
+//   - monster position inside mist box
+//   - bonus = getMistBonusDamage() (WZ level snapshot, LvN=N); packet stores
+//     level as ONE byte, so level IS the bonus percentage.
+// The server no longer amplifies allDamage (S-04 downgrade), so the dll must
+// apply the same multiplier to the LOCAL predicted damage number, once.
+// Box test is gated by mistBoxCheck (default 0): the mob world-coordinate
+// landing point is not finalised yet, so without it we only use the skill
+// whitelist + owner test (same as the agreed conservative baseline).
+//
+// Local cid source: g_pLiveUserLocal is the live CUserLocal captured every
+// frame at CUserLocal::Update (0x0094A144) by BossHP.cpp. CE 12-05 verified
+// cid lives at +0x11A8 across relogin (54 -> 55 -> 54) and matches the mist
+// packet ownerId byte-for-byte. The old static global 0xBEBF98 is DEAD here.
+
+extern void* g_pLiveUserLocal;  // BossHP.cpp
+
+// Box test is gated by mistBoxCheck (default 0): the mob world-coordinate
+// landing point is not finalised yet, so without it we only use the skill
+// whitelist + owner test (same as the agreed conservative baseline).
+// R217 22:19: the mob pointer is now available (g_curMob, paired CE proof), so
+// mistBoxCheck=1 does the real test; see MobInsideMistBox below.
+static int g_mistBoxCheck = 0;
+
+// BOSS local prediction (INI optional.bossDmgLocal):
+//   0 = off (byte-for-byte baseline)
+//   1 = A: x (1 + boss%/100)                     == the broadcast value
+//   2 = B: x (1 + boss%/100) x (1 + growth%/100) == the HP-bar loss value
+// Server applies boss% inside applyBossDamageFactor (broadcast + HP) and growth
+// only in MapleMap.damageMonster (HP only), so 2 is "equal to the number the
+// mob's HP actually loses". Boss identity comes from the decoded template id +
+// kBossMobIds (server WZ info/boss=1, 861 ids) -- no packet change needed.
+static int g_bossLocalMode = 0;
+
+static inline unsigned int MistLocalCid() {
+    const unsigned char* pl = reinterpret_cast<const unsigned char*>(g_pLiveUserLocal);
+    if (!pl) return 0;
+    __try {
+        return *reinterpret_cast<const unsigned int*>(pl + 0x11A8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// MIST_SOURCE_SKILLS: the skill that CREATED the mist (packet +0xC).
+static inline bool MistIsSourceSkill(unsigned int skill) {
+    return skill == 2111003u || skill == 12111005u;
+}
+
+// MIST_BONUS_SKILLS: the ATTACK skill that receives the bonus (g_curSkillId).
+// Keep in sync with server AbstractDealDamageHandler.MIST_BONUS_SKILLS.
+// R221 add: 2121001 BIG_BANG, 2121005 ELQUINES, 12111004 IFRIT, 12111003 BlazeWizard METEOR_SHOWER.
+static inline bool MistIsBonusSkill(int skill) {
+    return skill == 2111002 || skill == 2111006 || skill == 2121003 ||
+           skill == 2121006 || skill == 2121007 || skill == 12111006 ||
+           skill == 2121001 || skill == 2121005 || skill == 12111004 || skill == 12111003;
+}
+
+// ---------------------------------------------------------------------------
+// BOSS identity from the mob template (no packet involved).
+//
+// CMob+0x188 points at the loaded CMobTemplate. The template id is stored as an
+// obfuscated triple at +0xC (src / raw / chk):
+//     id  = ROL(raw, 5) ^ src
+//     chk = ROR(src ^ 0xBAADF00D, 5) + raw      (must match, else untrusted)
+// Same decoder as 0x4E8152 and as 调试/_tools/moblist.lua decpair().
+// The id set comes from the server's own WZ (info/boss == 1, 861 ids), so this
+// matches life.isBoss() without the spawn-packet tail (scheme S) at all.
+static inline unsigned int Rotl5(unsigned int v) { return (v << 5) | (v >> 27); }
+
+static bool IsBossMobId(unsigned int id) {
+    if (id == 0u) return false;
+    int lo = 0, hi = kBossMobIdCount - 1;
+    while (lo <= hi) {
+        const int mid = (lo + hi) >> 1;
+        const unsigned int v = kBossMobIds[mid];
+        if (v == id) return true;
+        if (v < id) lo = mid + 1; else hi = mid - 1;
+    }
+    return false;
+}
+
+// Returns the decoded template id, or 0 when the pointer/triple is untrusted.
+static unsigned int MobTemplateId(unsigned int mob) {
+    if (!mob) return 0;
+    unsigned int src, raw, chk;
+    __try {
+        const unsigned char* tpl =
+            *reinterpret_cast<const unsigned char* const*>(mob + MOB_OFF_TPL);
+        if (!tpl) return 0;
+        src = *reinterpret_cast<const unsigned int*>(tpl + MOB_TPL_ID);
+        raw = *reinterpret_cast<const unsigned int*>(tpl + MOB_TPL_ID + 4);
+        chk = *reinterpret_cast<const unsigned int*>(tpl + MOB_TPL_ID + 8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    const unsigned int x = src ^ 0xBAADF00Du;
+    const unsigned int ror = (x >> 5) | (x << 27);
+    if ((ror + raw) != chk) return 0;       // untrusted triple -> treat as unknown
+    return Rotl5(raw) ^ src;
+}
+
+static bool CurMobIsBoss(void) {
+    return IsBossMobId(MobTemplateId(g_curMob));
+}
+
+// True when the cached mob's world position lands inside any cached own-mist
+// box. Invalid rows (x1>=x2 / y1>=y2, i.e. the box was never filled) are
+// skipped; an unknown mob yields false so the bonus is withheld.
+static bool CurMobPos(int* px, int* py) {
+    if (!g_curMob) return false;
+    __try {
+        // R220: R217 §7.2 sample X=3169D54C was a hit context whose +0x510 was
+        // garbage. A live CMob always carries a non-zero template pointer; a
+        // zero one means "mid-spawn / not a mob", so withhold the mist bonus
+        // instead of testing garbage coordinates.
+        if (*reinterpret_cast<const unsigned int*>(g_curMob + MOB_OFF_TPL) == 0) {
+            return false;
+        }
+        *px = *reinterpret_cast<const int*>(g_curMob + MOB_OFF_X);
+        *py = *reinterpret_cast<const int*>(g_curMob + MOB_OFF_Y);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+
+// Called from MistCacheCave with the mist object pointer in EAX.
+// Caves must stay tiny, so all reads/filters live here.
+extern "C" void MistCacheAdd(void* obj) {
+    if (!obj) return;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(obj);
+    unsigned int objId, type, ownerId, sourceSkill;
+    unsigned char level;
+    __try {
+        objId       = *reinterpret_cast<const unsigned int*>(p + 0x00);
+        type        = *reinterpret_cast<const unsigned int*>(p + 0x04);
+        ownerId     = *reinterpret_cast<const unsigned int*>(p + 0x08);
+        sourceSkill = *reinterpret_cast<const unsigned int*>(p + 0x0C);
+        level       = *reinterpret_cast<const unsigned char*>(p + 0x10);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    // Own mist only; source must be poison mist / flame gear; type != 0.
+    if (type == 0 || !MistIsSourceSkill(sourceSkill)) return;
+    if (ownerId == 0 || ownerId != MistLocalCid()) return;
+
+    // Update existing row by objId, else claim a bounded slot.
+    for (int i = 0; i < CombatHooks::g_mistCount; ++i) {
+        if (CombatHooks::g_mists[i].objId == objId) {
+            CombatHooks::g_mists[i].level = level;
+            if (g_mistBoxCheck) {
+                __try {
+                    const int* box = reinterpret_cast<const int*>(p + 0x20);
+                    CombatHooks::g_mists[i].x1 = box[0];
+                    CombatHooks::g_mists[i].y1 = box[1];
+                    CombatHooks::g_mists[i].x2 = box[2];
+                    CombatHooks::g_mists[i].y2 = box[3];
+                } __except (EXCEPTION_EXECUTE_HANDLER) { }
+            }
+            return;
+        }
+    }
+    if (CombatHooks::g_mistCount >= MAX_MIST) return;
+    volatile CombatHooks::MistEntry& e = CombatHooks::g_mists[CombatHooks::g_mistCount];
+    e.objId = objId; e.type = type; e.ownerId = ownerId;
+    e.sourceSkillId = sourceSkill; e.level = level;
+    e.x1 = e.y1 = e.x2 = e.y2 = 0;
+    if (g_mistBoxCheck) {
+        __try {
+            const int* box = reinterpret_cast<const int*>(p + 0x20);
+            e.x1 = box[0]; e.y1 = box[1]; e.x2 = box[2]; e.y2 = box[3];
+        } __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
+    ++CombatHooks::g_mistCount;
+}
+
 extern "C" void CombatApplyDamageModifiers(double* dmg);
 extern "C" void CombatApplyDamageModifiers(double* dmg) {
     const int critRate = CombatHooks::g_combat[0];
@@ -194,6 +406,113 @@ extern "C" void CombatApplyDamageModifiers(double* dmg) {
                       static_cast<int>(hit), critRate, critDmg, critHit, finalPct,
                       before, static_cast<int>(*dmg), g_critMode);
             OutputDebugStringA(line);
+        }
+    }
+}
+
+// P2M wrapper (idef): "fake ignore-def, real damage up" as a 2-b independent
+// multiply. K = Lv/210; idef=80 & Lv140 -> x1.5333. No skillId exemption by
+// design (the four hard-coded pierce skills are NOT exempt). Gated on both
+// idef>0 and a valid cached mob level, so idef=0 / Lv=0 is a strict no-op and
+// keeps the pre-patch damage byte-for-byte.
+extern "C" void CombatApplyDamageModifiersP2M(double* dmg) {
+    CombatApplyDamageModifiers(dmg);          // final/crit keep live behaviour
+    const int idef = CombatHooks::g_combat[4];
+    int lv = g_curMobLevel;
+    if (lv <= 0 && g_curMob != 0) {
+        // R222 fallback: A+0 is the WZ level (R217 §2.1b), so mob+0 is too.
+        // Covers the case where the entry cave armed but stored 0 (wrong A).
+        __try {
+            lv = *reinterpret_cast<const int*>(g_curMob);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            lv = 0;
+        }
+        if (lv < 0 || lv > 255) lv = 0;       // never let garbage inflate damage
+    }
+    if (idef > 0 && lv > 0) {
+        *dmg *= 1.0 + (double)idef * (double)lv / 21000.0;  // 21000 = 210*100
+    }
+
+    // R222 IDEFDIAG: answers "C2 says idef>0 but nothing changes" in one run.
+    // Prints the cached level, the raw A the cave captured and its head dword.
+    if (g_probeEnabled != 0 && idef > 0) {
+        const long in = InterlockedIncrement(&g_idefDiagHits);
+        if (in <= 20) {
+            char line[176];
+            int head = -1;
+            __try {
+                head = g_mobCtxA ? *reinterpret_cast<const int*>(g_mobCtxA) : -1;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                head = -2;
+            }
+            wsprintfA(line, "[combat] IDEFDIAG n=%d idef=%d lv=%d A=%08X head=%d mob=%08X\r\n",
+                      static_cast<int>(in), idef, lv, g_mobCtxA, head, g_curMob);
+            OutputDebugStringA(line);
+        }
+    }
+
+    // Poison-mist linked damage. Server only recomputes hitDmgMax now, so the
+    // local predicted number needs the same multiplier, applied once.
+    // Attack skill must be whitelisted; several own mists never stack (take
+    // the single highest level). mistBoxCheck=1 additionally requires the mob
+    // to stand inside that mist's box (R217 22:19: mob pointer is available).
+    // R221: one-shot diagnostic to explain "whitelisted skill but no mist bonus".
+    // R222 fix: the old gate required MistIsBonusSkill(skillId), which is exactly
+    // the false case we need to see (off-path skill => skill=0 => no line ever).
+    // Now it prints whenever a mist is live, and reports whether the id is in the
+    // whitelist, so "skill=0" and "skill=<other>" are both observable.
+    if (g_probeEnabled != 0 && CombatHooks::g_mistCount > 0) {
+        const long dn = InterlockedIncrement(&g_mistDiagHits);
+        if (dn <= 20) {
+            char line[160];
+            wsprintfA(line, "[combat] MISTDIAG n=%d skill=%d allow=%d mists=%d box=%d\r\n",
+                      static_cast<int>(dn), g_curSkillId,
+                      MistIsBonusSkill(g_curSkillId) ? 1 : 0,
+                      CombatHooks::g_mistCount, g_mistBoxCheck);
+            OutputDebugStringA(line);
+        }
+    }
+    if (MistIsBonusSkill(g_curSkillId) && CombatHooks::g_mistCount > 0) {
+        int mx = 0, my = 0;
+        const bool havePos = g_mistBoxCheck ? CurMobPos(&mx, &my) : false;
+        int best = 0;
+        for (int i = 0; i < CombatHooks::g_mistCount; ++i) {
+            const volatile CombatHooks::MistEntry& e = CombatHooks::g_mists[i];
+            if (g_mistBoxCheck) {
+                if (!havePos) continue;                      // unknown mob -> no bonus
+                const int x1 = e.x1, y1 = e.y1, x2 = e.x2, y2 = e.y2;
+                if (x1 >= x2 || y1 >= y2) continue;           // box never filled
+                if (mx < x1 || mx > x2 || my < y1 || my > y2) continue;
+            }
+            if (e.level > best) best = e.level;
+        }
+        if (best > 0) {
+            *dmg *= 1.0 + (double)best / 100.0;   // LvN=N percent per WZ snapshot
+        }
+    }
+
+    // BOSS damage (CPI 7B.4). Server multiplies boss% inside
+    // applyBossDamageFactor (broadcast + HP) and growth% only where the HP is
+    // actually taken (MapleMap.damageMonster). Mode 2 therefore makes the local
+    // number equal to the HP loss; mode 1 keeps it equal to the broadcast value.
+    // A non-boss target is a strict no-op even when both percentages are > 0.
+    if (g_bossLocalMode > 0) {
+        const int bossPct = CombatHooks::g_combat[3];
+        const int growthPct = CombatHooks::g_combat[5];
+        if ((bossPct > 0 || growthPct > 0) && CurMobIsBoss()) {
+            double f = 1.0 + (double)bossPct / 100.0;
+            if (g_bossLocalMode >= 2) f *= 1.0 + (double)growthPct / 100.0;
+            *dmg *= f;
+            if (g_probeEnabled != 0) {
+                const long n = InterlockedIncrement(&g_bossLocalLogHits);
+                if (n <= 20) {
+                    char line[160];
+                    wsprintfA(line, "[combat] BOSSLOCAL n=%d boss=%d growth=%d mode=%d id=%u\r\n",
+                              static_cast<int>(n), bossPct, growthPct, g_bossLocalMode,
+                              MobTemplateId(g_curMob));
+                    OutputDebugStringA(line);
+                }
+            }
         }
     }
 }
@@ -1429,7 +1748,7 @@ extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp);
 extern "C" void CombatApplyDamageModifiersS1(double* dmg, const void* frameEbp) {
     if (!IsDamageCopyRow(frameEbp)) {
         const int before = static_cast<int>(*dmg);
-        CombatApplyDamageModifiers(dmg);
+        CombatApplyDamageModifiersP2M(dmg);   // S1/PDamage: idef 2-b; shadow copy rows skip this entirely
         // R57 A12: the 14100005 passive has already landed by 0x790586, so this
         // is the first point where the finisher can be told apart from rows
         // 1..3. No-op for every other skill.
@@ -1495,7 +1814,7 @@ extern "C" __declspec(naked) void CombatDamageCaveSite2(void) {
         pushad
         lea  eax, [esp + 32]
         push eax
-        call CombatApplyDamageModifiers
+        call CombatApplyDamageModifiersP2M   // S2/C1: idef 2-b for mage magic skills
         add  esp, 4
         popad
         fld  qword ptr [esp]
@@ -2060,6 +2379,107 @@ extern "C" __declspec(naked) void CombatShadowExpandCave(void) {
     }
 }
 
+// P1: PDamage mob-level cache. Hook 0x78DF90 (5B: 53 56 8B 75 08 =
+// push ebx / push esi / mov esi,[ebp+8]), replay those three, return to
+// 0x78DF95. S5 restores to 0x78DF90 so this cave runs on BOTH paths.
+// EBP here is PDamage's own frame; [ebp+0x18]=mob, [mob+0]=level (CE 130/1).
+// Empty casts leave the slot 0 so the P2M multiplier is a no-op.
+extern "C" __declspec(naked) void CombatMobContextCavePDamage(void) {
+    __asm {
+        pushad
+        mov  eax, [ebp+0x18]
+        test eax, eax
+        je   short mc_zero_p
+        mov  edx, [eax]                    ; [mob+0] = level (A+0 = WZ level, R217 §2.1b)
+        mov  dword ptr [g_curMobLevel], edx
+        mov  dword ptr [g_mobCtxA], eax    ; R222 probe: raw A
+        lea  edx, [eax-0x1a0]              ; R217 22:19: [ebp+0x18] = mob + 0x1A0
+        mov  dword ptr [g_curMob], edx
+        mov  dword ptr [g_curSkillId], 0   ; S1/PDamage is never a mist-bonus skill; clear C1 residue
+        jmp  short mc_done_p
+mc_zero_p:
+        mov  dword ptr [g_curMobLevel], 0
+        mov  dword ptr [g_mobCtxA], 0
+        mov  dword ptr [g_curMob], 0
+        mov  dword ptr [g_curSkillId], 0
+mc_done_p:
+        popad
+        push ebx
+        push esi
+        mov  esi, [ebp+8]
+        mov  eax, 0x0078DF95
+        jmp  eax
+    }
+}
+
+// P2: C1 mob-level cache. Hook 0x791620 (5B: 83 65 FC 00 53 =
+// and [ebp-4],0 / push ebx), replay both, return to 0x791625.
+// C1's OWN frame has [ebp+0x18]=mob (CE-confirmed); the skill id lives in
+// the CALLER frame at 0x791617 and is deliberately NOT read here (mist path
+// is not landed this batch). N2 cave at 0x791859 does not overlap.
+extern "C" __declspec(naked) void CombatMobContextCaveC1(void) {
+    __asm {
+        pushad
+        mov  eax, [ebp+0x18]
+        test eax, eax
+        je   short mc_zero_c
+        mov  edx, [eax]                    ; [mob+0] = level (A+0 = WZ level, R217 §2.1b)
+        mov  dword ptr [g_curMobLevel], edx
+        mov  dword ptr [g_mobCtxA], eax    ; R222 probe: raw A
+        lea  edx, [eax-0x1a0]              ; R217 22:19: [ebp+0x18] = mob + 0x1A0
+        mov  dword ptr [g_curMob], edx
+        jmp  short mc_done_c
+mc_zero_c:
+        mov  dword ptr [g_curMobLevel], 0
+        mov  dword ptr [g_mobCtxA], 0
+        mov  dword ptr [g_curMob], 0
+mc_done_c:
+        popad
+        and  dword ptr [ebp-4], 0
+        push ebx
+        mov  eax, 0x00791625
+        jmp  eax
+    }
+}
+
+// P3: C1 skill-id cache. Hook 0x791617 (5B: 55 8B EC 81 EC = push ebp /
+// mov ebp,esp / sub esp,0x94 first 2 bytes). At this entry the prologue has
+// NOT run, so EBP is still the CALLER frame and [ebp+0x18] = skill id
+// (CE 12-04: 2121006 -> 0x205D2E, 2001004 -> 0x1E886C). Replay the full
+// 7-byte prologue and jump to 0x791620, where P2's cave takes over.
+// NOTE: 0x791617 and 0x791620 hooks are 9 bytes apart and do not overlap.
+extern "C" __declspec(naked) void CombatSkillIdCaveC1(void) {
+    __asm {
+        pushad
+        mov  eax, [ebp+0x18]               ; caller-frame skill id
+        mov  dword ptr [g_curSkillId], eax
+        popad
+        push ebp                           ; replay 55
+        mov  ebp, esp                      ; replay 8B EC
+        sub  esp, 0x94                     ; replay 81 EC 94 00 00 00
+        mov  eax, 0x00791620               ; hand off to P2 mob-level cave
+        jmp  eax
+    }
+}
+
+// MIST: mist-object cache. Hook 0x431B53 (5B: 8B 45 F0 39 58 =
+// mov eax,[ebp-0x10] / cmp [eax+0x14],ebx first 2 bytes). Replay the full
+// mov + cmp (5 bytes) and return to 0x431B59; the native jne/flags stay intact.
+extern "C" __declspec(naked) void MistCacheCave(void) {
+    __asm {
+        pushad
+        mov  eax, [ebp-0x10]               ; mist object
+        push eax
+        call MistCacheAdd
+        add  esp, 4
+        popad
+        mov  eax, [ebp-0x10]               ; replay 8B 45 F0
+        cmp  dword ptr [eax+0x14], ebx     ; replay 39 58 14
+        mov  edx, 0x00431B59
+        jmp  edx
+    }
+}
+
 // ---------------------------------------------------------------------------
 // R36 U1: melee shadow-partner BROADCAST (damage numbers) and apply.
 // PDamage only fills the row array and returns (0x79060D `ret 0x50`); it never
@@ -2257,6 +2677,18 @@ extern "C" __declspec(naked) void CombatMesoFinalCave(void) {
 
 namespace CombatDamage {
 
+// CPI 7B.3 / 7B.4 wiring. Called by dllmain right after the INI is read and
+// before Install(), so no parameter had to be added to the long Install list.
+void SetMistBoxCheck(int on) {
+    g_mistBoxCheck = (on != 0) ? 1 : 0;
+}
+
+void SetBossLocalMode(int mode) {
+    if (mode < 0) mode = 0;
+    if (mode > 2) mode = 2;
+    g_bossLocalMode = mode;
+}
+
 static bool PatchSite(void* cave, DWORD va, const char* tag, int patchLen = 6) {
     Memory::CodeCave(cave, va, patchLen);
     // CodeCave swallows its own exceptions, so a failed VirtualProtect would
@@ -2336,6 +2768,11 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
                   g_shadowMelee, g_shadowBcast, g_mesoFinal, g_mesoAttack, g_mesoAtkCd,
                   g_probeEnabled, g_chargeProbe, g_preProbe, g_preBypass);
         OutputDebugStringA(cfg);
+        char cpi[160];
+        wsprintfA(cpi, "[combat] CPI mistBox=%d bossLocal=%d(bossIds=%d) mobCache=%s\r\n",
+                  g_mistBoxCheck, g_bossLocalMode, kBossMobIdCount,
+                  (g_mistBoxCheck || g_bossLocalMode > 0) ? "on" : "off");
+        OutputDebugStringA(cpi);
         if (critMode == 2) {
             OutputDebugStringA("[combat] note: A1/A2 need damageCrit=3, mode 2 alone skips them\r\n");
         }
@@ -2500,6 +2937,22 @@ bool Install(bool enableProbe, int probeBudget, int siteMask, int critMode, int 
         if (g_preBypass >= 2) {
             PatchFlipJcc(0x0096953E, 0x75, 0xEB, "A14/assassin-darksight-jne");
         }
+        // idef/mist context: cache [mob+0] at the two post-prologue entry
+        // points. No config key: the P2M multiply is gated on idef>0 && lv>0,
+        // so idef=0 (no C2 packet) is a strict byte-for-byte no-op.
+        // Order matters: S5 restores to 0x78DF90 == P1's hook address; both
+        // caves are installed so the shadow-melee path also caches the level.
+        armed = PatchSite(reinterpret_cast<void*>(&CombatMobContextCavePDamage),
+                          0x0078DF90, "P1/mob-level-PDamage", 5) || armed;
+        armed = PatchSite(reinterpret_cast<void*>(&CombatMobContextCaveC1),
+                          0x00791620, "P2/mob-level-C1", 5) || armed;
+        // P3: C1 skill id (caller frame at 0x791617). Installed AFTER P2 so the
+        // cave's replay lands on P2's already-patched detour at 0x791620.
+        armed = PatchSite(reinterpret_cast<void*>(&CombatSkillIdCaveC1),
+                          0x00791617, "P3/skill-id-C1", 5) || armed;
+        // MIST: cache own poison-mist objects at the SPAWN_MIST fill tail.
+        armed = PatchSite(reinterpret_cast<void*>(&MistCacheCave),
+                          0x00431B53, "MIST/cache", 5) || armed;
         if (g_shadowMelee) {
             // S5 sits on PDamage's `sub esp,0x1a8` prologue and re-executes it.
             armed = PatchSite(reinterpret_cast<void*>(&CombatShadowExpandCave),

@@ -4,7 +4,16 @@ rem Usage: build-tier.bat <tier> [cave_tier] [label] [charge]
 rem   build-tier.bat 39            -> ijl15-tier39.dll
 rem   build-tier.bat 40 39 a5only  -> ijl15-a5only.dll  (A5 on, old caves)
 rem   build-tier.bat 39 41 caveonly-> ijl15-caveonly.dll (new caves, A5 off)
-rem   build-tier.bat 40 39 chargefix 130 -> ijl15-chargefix.dll (A6 fixed charge)
+rem   build-tier.bat 40 39 chargefix    -> ijl15-chargefix.dll (A7/A11/A15 on)
+rem
+rem R113 (2026-11-19): the 4th argument used to default to 0, which silently
+rem compiled out the whole FUSION_CHARGE block in CombatDamage.cpp (A7
+rem final-charge, A11 bonus-block, A15 guard). r108 shipped without it and the
+rem assassinate damage fell to half while config.ini still printed
+rem "charge=-1 bonus=-1" -- the keys were read but the code did not exist.
+rem Default is now 1. It is side-effect free: A7 needs assassinCharge != 0,
+rem A11 needs assassinBonus != 0 or assassinChargeProbe, A15 needs
+rem assassinGuard != 0, and all three default to 0 in config.ini.
 rem ASCII only. The produced dll is copied to out\Release\ so it never
 rem clobbers the shipped ijl15.dll in the client folder.
 setlocal
@@ -16,7 +25,7 @@ set CHARGE=%4
 if "%TIER%"=="" set TIER=42
 if "%CTIER%"=="" set CTIER=%TIER%
 if "%LABEL%"=="" set LABEL=tier%TIER%
-if "%CHARGE%"=="" set CHARGE=0
+if "%CHARGE%"=="" set CHARGE=1
 
 rem R64 guard: CAVE_TIER >= 41 re-enables the R41 status-bar cave rewrite and
 rem the quickslot X/Y offsets in Client.cpp::UpdateResolution. R50 proved that
@@ -79,6 +88,6 @@ rem baseline only. Working fusion builds use: build-tier.bat 40 39 <label>
 >>ezorsia\fusion_tier.h echo #define FUSION_CAVE_TIER 42
 >>ezorsia\fusion_tier.h echo #endif
 >>ezorsia\fusion_tier.h echo #ifndef FUSION_CHARGE
->>ezorsia\fusion_tier.h echo #define FUSION_CHARGE 0
+>>ezorsia\fusion_tier.h echo #define FUSION_CHARGE 1
 >>ezorsia\fusion_tier.h echo #endif
 endlocal

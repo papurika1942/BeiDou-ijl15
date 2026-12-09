@@ -1,0 +1,18 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (9892f3d1).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzPackage.tli
+//
+// Wrapper implementations for Win32 type library IWzPackage.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzPackage wrapper method implementations
+//
+
+inline HRESULT IWzPackage::Init ( _bstr_t sKey, _bstr_t sBaseUOL, struct IWzSeekableArchive * pArchive ) {
+    HRESULT _hr = raw_Init(sKey, sBaseUOL, pArchive);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
