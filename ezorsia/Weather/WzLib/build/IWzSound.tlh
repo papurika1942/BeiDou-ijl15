@@ -1,0 +1,189 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (5474ec2e).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSound.tlh
+//
+// C++ source equivalent of Win32 type library IWzSound.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("1c923939-1338-4f8b-92cf-38935cee1fef"))
+/* interface */ IWzSound;
+struct __declspec(uuid("d9730ba4-23f5-4c2d-95d4-0e7d3df3765d"))
+/* interface */ IWzSoundState;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzSound, __uuidof(IWzSound));
+_COM_SMARTPTR_TYPEDEF(IWzSoundState, __uuidof(IWzSoundState));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("1c923939-1338-4f8b-92cf-38935cee1fef"))
+IWzSound : IWzSerialize
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetglobalVolume,put=PutglobalVolume))
+    int globalVolume;
+    __declspec(property(get=GetallSoundStates))
+    IEnumVARIANTPtr allSoundStates;
+    __declspec(property(get=GetglobalFocus,put=PutglobalFocus))
+    int globalFocus;
+    __declspec(property(get=Getlength))
+    int length;
+    __declspec(property(get=Gettype))
+    _bstr_t type;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT GlobalInit (
+        const _variant_t & vHwnd = vtMissing,
+        const _variant_t & nChannels = vtMissing,
+        const _variant_t & nSampleRate = vtMissing,
+        const _variant_t & nBitsPerSample = vtMissing );
+    HRESULT GlobalClose ( );
+    HRESULT GlobalSetBuffer (
+        unsigned int uBufferSize,
+        unsigned int uMinStream );
+    int GetglobalVolume ( );
+    void PutglobalVolume (
+        int __MIDL__IWzSound0000 );
+    IEnumVARIANTPtr GetallSoundStates ( );
+    int GetglobalFocus ( );
+    void PutglobalFocus (
+        int __MIDL__IWzSound0003 );
+    IWzSoundStatePtr Play (
+        const _variant_t & nRepeat = vtMissing,
+        const _variant_t & vRet = vtMissing );
+    int Getlength ( );
+    _bstr_t Gettype ( );
+    unsigned int GetSourceBuffer (
+        unsigned char * * pSource );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_GlobalInit (
+        /*[in]*/ VARIANT vHwnd = vtMissing,
+        /*[in]*/ VARIANT nChannels = vtMissing,
+        /*[in]*/ VARIANT nSampleRate = vtMissing,
+        /*[in]*/ VARIANT nBitsPerSample = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_GlobalClose ( ) = 0;
+      virtual HRESULT __stdcall raw_GlobalSetBuffer (
+        /*[in]*/ unsigned int uBufferSize,
+        /*[in]*/ unsigned int uMinStream ) = 0;
+      virtual HRESULT __stdcall get_globalVolume (
+        /*[out,retval]*/ int * __MIDL__IWzSound0000 ) = 0;
+      virtual HRESULT __stdcall put_globalVolume (
+        /*[in]*/ int __MIDL__IWzSound0000 ) = 0;
+      virtual HRESULT __stdcall get_allSoundStates (
+        /*[out,retval]*/ struct IEnumVARIANT * * __MIDL__IWzSound0002 ) = 0;
+      virtual HRESULT __stdcall get_globalFocus (
+        /*[out,retval]*/ int * __MIDL__IWzSound0003 ) = 0;
+      virtual HRESULT __stdcall put_globalFocus (
+        /*[in]*/ int __MIDL__IWzSound0003 ) = 0;
+      virtual HRESULT __stdcall raw_Play (
+        /*[in]*/ VARIANT nRepeat,
+        /*[in]*/ VARIANT vRet,
+        /*[out,retval]*/ struct IWzSoundState * * pNewState ) = 0;
+      virtual HRESULT __stdcall get_length (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall get_type (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall raw_GetSourceBuffer (
+        /*[out]*/ unsigned char * * pSource,
+        /*[out,retval]*/ unsigned int * pVal ) = 0;
+};
+
+struct __declspec(uuid("d9730ba4-23f5-4c2d-95d4-0e7d3df3765d"))
+IWzSoundState : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetparentSound))
+    IWzSoundPtr parentSound;
+    __declspec(property(get=Getplaying,put=Putplaying))
+    int playing;
+    __declspec(property(get=Getchain,put=Putchain))
+    _variant_t chain;
+    __declspec(property(get=GetchainValue,put=PutchainValue))
+    int chainValue;
+    __declspec(property(get=Getvolume,put=Putvolume))
+    int volume;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    IWzSoundPtr GetparentSound ( );
+    int Getplaying ( );
+    void Putplaying (
+        int pnPlaying );
+    _variant_t Getchain ( );
+    void Putchain (
+        const _variant_t & pvChain );
+    int GetchainValue ( );
+    void PutchainValue (
+        int pVal );
+    int Getvolume ( );
+    void Putvolume (
+        int pVal );
+    HRESULT MoveVolume (
+        int nDiff,
+        int nDelay );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_parentSound (
+        /*[out,retval]*/ struct IWzSound * * ppSound ) = 0;
+      virtual HRESULT __stdcall get_playing (
+        /*[out,retval]*/ int * pnPlaying ) = 0;
+      virtual HRESULT __stdcall put_playing (
+        /*[in]*/ int pnPlaying ) = 0;
+      virtual HRESULT __stdcall get_chain (
+        /*[out,retval]*/ VARIANT * pvChain ) = 0;
+      virtual HRESULT __stdcall put_chain (
+        /*[in]*/ VARIANT pvChain ) = 0;
+      virtual HRESULT __stdcall get_chainValue (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_chainValue (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_volume (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_volume (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall raw_MoveVolume (
+        /*[in]*/ int nDiff,
+        /*[in]*/ int nDelay ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSound.tli"
+
+#pragma pack(pop)

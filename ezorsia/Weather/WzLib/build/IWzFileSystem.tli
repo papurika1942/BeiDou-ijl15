@@ -1,0 +1,18 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (58c1e4bc).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzFileSystem.tli
+//
+// Wrapper implementations for Win32 type library IWzFileSystem.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzFileSystem wrapper method implementations
+//
+
+inline HRESULT IWzFileSystem::Init ( _bstr_t sPath ) {
+    HRESULT _hr = raw_Init(sPath);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}

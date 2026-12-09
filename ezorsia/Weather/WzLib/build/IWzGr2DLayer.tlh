@@ -1,0 +1,234 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (a129e126).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzGr2DLayer.tlh
+//
+// C++ source equivalent of Win32 type library IWzGr2DLayer.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+enum LAYER_BLENDTYPE : int;
+enum GR2D_ANITYPE : int;
+struct __declspec(uuid("6dc8c7ce-8e81-4420-b4f6-4b60b7d5fcdf"))
+/* interface */ IWzGr2DLayer;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzGr2DLayer, __uuidof(IWzGr2DLayer));
+
+//
+// Type library items
+//
+
+enum LAYER_BLENDTYPE : int
+{
+    LB_NORMAL = 0,
+    LB_ADD = 1,
+    LB_INVERSE = 2,
+    LB_ISOLATED = 4
+};
+
+enum GR2D_ANITYPE : int
+{
+    GA_NORMAL = 0,
+    GA_STOP = 0,
+    GA_FIRST = 16,
+    GA_REPEAT = 32,
+    GA_WAIT = 256
+};
+
+struct __declspec(uuid("6dc8c7ce-8e81-4420-b4f6-4b60b7d5fcdf"))
+IWzGr2DLayer : IWzVector2D
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getz,put=Putz))
+    int z;
+    __declspec(property(get=Getwidth,put=Putwidth))
+    int width;
+    __declspec(property(get=Getheight,put=Putheight))
+    int height;
+    __declspec(property(get=Getlt))
+    IWzVector2DPtr lt;
+    __declspec(property(get=Getrb))
+    IWzVector2DPtr rb;
+    __declspec(property(get=Getflip,put=Putflip))
+    int flip;
+    __declspec(property(get=Getcolor,put=Putcolor))
+    unsigned int color;
+    __declspec(property(get=Getalpha))
+    IWzVector2DPtr alpha;
+    __declspec(property(get=GetredTone))
+    IWzVector2DPtr redTone;
+    __declspec(property(get=GetgreenBlueTone))
+    IWzVector2DPtr greenBlueTone;
+    __declspec(property(get=Getblend,put=Putblend))
+    enum LAYER_BLENDTYPE blend;
+    __declspec(property(get=Getoverlay,put=Putoverlay))
+    _variant_t overlay;
+    __declspec(property(get=Getcanvas))
+    IWzCanvasPtr canvas[];
+    __declspec(property(get=GetanimationState))
+    int animationState;
+    __declspec(property(get=Getvisible,put=Putvisible))
+    int visible;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    int Getz ( );
+    void Putz (
+        int pnZ );
+    int Getwidth ( );
+    void Putwidth (
+        int pnWidth );
+    int Getheight ( );
+    void Putheight (
+        int pnHeight );
+    IWzVector2DPtr Getlt ( );
+    IWzVector2DPtr Getrb ( );
+    HRESULT InterLockedOffset (
+        int xlt,
+        int ylt,
+        int xrb,
+        int yrb );
+    int Getflip ( );
+    void Putflip (
+        int pnFlip );
+    unsigned int Getcolor ( );
+    void Putcolor (
+        unsigned int puColor );
+    IWzVector2DPtr Getalpha ( );
+    IWzVector2DPtr GetredTone ( );
+    IWzVector2DPtr GetgreenBlueTone ( );
+    enum LAYER_BLENDTYPE Getblend ( );
+    void Putblend (
+        enum LAYER_BLENDTYPE pnBlend );
+    _variant_t Getoverlay ( );
+    void Putoverlay (
+        const _variant_t & pvLayer );
+    IWzCanvasPtr Getcanvas (
+        const _variant_t & vIndex = vtMissing );
+    _variant_t InsertCanvas (
+        struct IWzCanvas * pCanvas,
+        const _variant_t & vDelay = vtMissing,
+        const _variant_t & vAlpha0 = vtMissing,
+        const _variant_t & vAlpha1 = vtMissing,
+        const _variant_t & vZoom0 = vtMissing,
+        const _variant_t & vZoom1 = vtMissing );
+    IWzCanvasPtr RemoveCanvas (
+        const _variant_t & vIndex = vtMissing );
+    HRESULT ShiftCanvas (
+        const _variant_t & vValue = vtMissing );
+    HRESULT Animate (
+        enum GR2D_ANITYPE nType,
+        const _variant_t & vDelayRate = vtMissing,
+        const _variant_t & vRepeat = vtMissing );
+    int GetanimationState ( );
+    int Getvisible ( );
+    void Putvisible (
+        int pnVisible );
+    HRESULT RenderFlash (
+        int nRenderFlash );
+    IUnknownPtr GetInner ( );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_z (
+        /*[out,retval]*/ int * pnZ ) = 0;
+      virtual HRESULT __stdcall put_z (
+        /*[in]*/ int pnZ ) = 0;
+      virtual HRESULT __stdcall get_width (
+        /*[out,retval]*/ int * pnWidth ) = 0;
+      virtual HRESULT __stdcall put_width (
+        /*[in]*/ int pnWidth ) = 0;
+      virtual HRESULT __stdcall get_height (
+        /*[out,retval]*/ int * pnHeight ) = 0;
+      virtual HRESULT __stdcall put_height (
+        /*[in]*/ int pnHeight ) = 0;
+      virtual HRESULT __stdcall get_lt (
+        /*[out,retval]*/ struct IWzVector2D * * ppVector ) = 0;
+      virtual HRESULT __stdcall get_rb (
+        /*[out,retval]*/ struct IWzVector2D * * ppVector ) = 0;
+      virtual HRESULT __stdcall raw_InterLockedOffset (
+        /*[in]*/ int xlt,
+        /*[in]*/ int ylt,
+        /*[in]*/ int xrb,
+        /*[in]*/ int yrb ) = 0;
+      virtual HRESULT __stdcall get_flip (
+        /*[out,retval]*/ int * pnFlip ) = 0;
+      virtual HRESULT __stdcall put_flip (
+        /*[in]*/ int pnFlip ) = 0;
+      virtual HRESULT __stdcall get_color (
+        /*[out,retval]*/ unsigned int * puColor ) = 0;
+      virtual HRESULT __stdcall put_color (
+        /*[in]*/ unsigned int puColor ) = 0;
+      virtual HRESULT __stdcall get_alpha (
+        /*[out,retval]*/ struct IWzVector2D * * ppVector ) = 0;
+      virtual HRESULT __stdcall get_redTone (
+        /*[out,retval]*/ struct IWzVector2D * * ppVector ) = 0;
+      virtual HRESULT __stdcall get_greenBlueTone (
+        /*[out,retval]*/ struct IWzVector2D * * ppVector ) = 0;
+      virtual HRESULT __stdcall get_blend (
+        /*[out,retval]*/ enum LAYER_BLENDTYPE * pnBlend ) = 0;
+      virtual HRESULT __stdcall put_blend (
+        /*[in]*/ enum LAYER_BLENDTYPE pnBlend ) = 0;
+      virtual HRESULT __stdcall get_overlay (
+        /*[out,retval]*/ VARIANT * pvLayer ) = 0;
+      virtual HRESULT __stdcall put_overlay (
+        /*[in]*/ VARIANT pvLayer ) = 0;
+      virtual HRESULT __stdcall get_canvas (
+        /*[in]*/ VARIANT vIndex,
+        /*[out,retval]*/ struct IWzCanvas * * ppCanvas ) = 0;
+      virtual HRESULT __stdcall raw_InsertCanvas (
+        /*[in]*/ struct IWzCanvas * pCanvas,
+        /*[in]*/ VARIANT vDelay,
+        /*[in]*/ VARIANT vAlpha0,
+        /*[in]*/ VARIANT vAlpha1,
+        /*[in]*/ VARIANT vZoom0,
+        /*[in]*/ VARIANT vZoom1,
+        /*[out,retval]*/ VARIANT * pvIndex ) = 0;
+      virtual HRESULT __stdcall raw_RemoveCanvas (
+        /*[in]*/ VARIANT vIndex,
+        /*[out,retval]*/ struct IWzCanvas * * ppCanvas ) = 0;
+      virtual HRESULT __stdcall raw_ShiftCanvas (
+        /*[in]*/ VARIANT vValue = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_Animate (
+        /*[in]*/ enum GR2D_ANITYPE nType,
+        /*[in]*/ VARIANT vDelayRate = vtMissing,
+        /*[in]*/ VARIANT vRepeat = vtMissing ) = 0;
+      virtual HRESULT __stdcall get_animationState (
+        /*[out,retval]*/ int * pnState ) = 0;
+      virtual HRESULT __stdcall get_visible (
+        /*[out,retval]*/ int * pnVisible ) = 0;
+      virtual HRESULT __stdcall put_visible (
+        /*[in]*/ int pnVisible ) = 0;
+      virtual HRESULT __stdcall raw_RenderFlash (
+        /*[in]*/ int nRenderFlash ) = 0;
+      virtual HRESULT __stdcall raw_GetInner (
+        /*[out,retval]*/ IUnknown * * ppInner ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzGr2DLayer.tli"
+
+#pragma pack(pop)

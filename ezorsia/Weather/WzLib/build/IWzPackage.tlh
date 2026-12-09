@@ -1,0 +1,60 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (9892f3d1).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzPackage.tlh
+//
+// C++ source equivalent of Win32 type library IWzPackage.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("e610818b-038d-4522-9232-30fcd5f4737c"))
+/* interface */ IWzPackage;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzPackage, __uuidof(IWzPackage));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("e610818b-038d-4522-9232-30fcd5f4737c"))
+IWzPackage : IWzNameSpace
+{
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT Init (
+        _bstr_t sKey,
+        _bstr_t sBaseUOL,
+        struct IWzSeekableArchive * pArchive );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_Init (
+        /*[in]*/ BSTR sKey,
+        /*[in]*/ BSTR sBaseUOL,
+        /*[in]*/ struct IWzSeekableArchive * pArchive ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzPackage.tli"
+
+#pragma pack(pop)

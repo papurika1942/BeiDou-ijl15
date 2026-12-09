@@ -9,6 +9,9 @@
 #include "HpMpAlert.h"
 #include "SelectCharMacFix.h"
 #include "CombatDamage.h"
+#include "WeatherWind.h"
+#include "Weather/WeatherMod.h"
+#include "Weather/weather.h"
 #include "fusion_tier.h"
 #pragma comment(lib, "ws2_32.lib")
 
@@ -137,6 +140,18 @@ static int g_assassinBonus = 0;
 // observer, no writes; used to decide whether the Dark Sight admission gate is
 // the data-driven buff query or something earlier. 0 = off.
 static int g_skillBufProbe = 0;
+// [optional] mistBoxCheck (CPI 7B.3, default 0): 1 = the poison-mist bonus is
+// only granted when the hit mob stands inside that mist's box. Mob pointer is
+// taken from the damage entry caves ([ebp+0x18]-0x1A0, R217 22:19 paired CE
+// proof). 0 = old behaviour (own mist + whitelisted skill => bonus).
+static int g_mistBoxCheck = 0;
+// [optional] bossDmgLocal (CPI 7B.4, default 0): local predicted BOSS damage.
+//   0 = off (byte-for-byte baseline)
+//   1 = x(1 + boss%/100)                    -- equals the broadcast value
+//   2 = x(1 + boss%/100) x (1 + growth%/100) -- equals the HP the mob loses
+// Boss identity is decoded from CMobTemplate (id triple at +0xC) and matched
+// against kBossMobIds (server WZ info/boss=1, 861 ids) -> no packet change.
+static int g_bossDmgLocal = 0;
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
@@ -145,6 +160,106 @@ static int g_assassinNative = 1;
 // R68 rush probe: log command=8 dash segments in client movement packets.
 static int g_assassinRushProbe = 0;
 static int g_assassinDashClamp = 1;   // R111: 1 = clamp the 150px final-hit lunge
+// R123: how much of the 150px lunge to keep. 0 = stay on the spot, 150 = stock.
+// The destination is the encrypted pair at player+0x20/+0x38; both that pair and
+// the outgoing element are rewritten together so the server agrees.
+static int g_assassinDashMax = 0;
+// R133: the frame-top clamp is read-only until this is 1.  Keeps the external
+// WAND_EXT offsets (CUserLocal+0x116C) inspectable on a live client before any
+// write is allowed; flipping the ini key needs no rebuild.
+static int g_assassinDashApply = 0;
+// R137 weather wind: standalone module, off by default. All knobs are config-only.
+static int g_weatherWind       = 0;   // 0=off (native drift), 1=install wind cave
+static int g_weatherWindSpread = 150; // per-particle +/- px (native=100)
+static int g_weatherWindGust   = 300; // prevailing wind max px (0=no gust)
+static int g_weatherWindCalm   = 0;   // 1=force native +/-100 regardless of sky
+static int g_weatherWindProbe  = 0;   // 1=DebugView one-shot diagnostics
+// R138d: per-sky wind overrides (see WeatherWind.h). sandMin/Max/default restore
+// the kaentake sandstorm that R137's gust-600 formula flattened to zero.
+static int g_weatherWindSandMin = 1200;
+static int g_weatherWindSandMax = 1800;
+static int g_weatherWindSandSpread = 260;
+static int g_weatherWindBlizzMin = 150;
+static int g_weatherWindSnowSlantMin = 45;
+static int g_weatherWindSnowSlantMax = 75;
+static int g_weatherWindSnowSpread = 90;
+// R142: shared drift direction for blizzard flakes and the fixed-rx fog bands.
+static int g_windDriftDir = -1;
+// R138: full weather system (day/night + 9 skies + lamps + sway + ground fx).
+// Off by default. NOTE: the full system does NOT compile weatherwind.cpp (that
+// module was excluded to avoid a duplicate WeatherWind_NextDrift symbol), so the
+// standalone wind cave above must still be armed when weatherFull=1, otherwise
+// sandstorm/blizzard/leaf drift falls back to the native +/-100 straight down.
+static int g_weatherFull = 0;         // 1=attach the full ported weather system
+static int g_weatherDiag = 0;         // R138b: 1=bundled module log macros -> client.log
+static bool g_rememberPassword = false; // R188: 0262 记住密码（默认关，需上机冒烟）
+// R138d sway tuning, config-driven so "slides instead of bends" is fixable
+// without a rebuild. Defaults match the compiled weathersway.cpp constants.
+static float g_swayLeanMax = 0.060f;
+static float g_swayPeriodCalm = 1300.0f;
+static float g_swayPeriodRough = 700.0f;
+static float g_backdropAlpha = 1.0f;   // R142: 1=opaque injected sky/dust backdrop
+// R138d rain slant: whole rain sheet is a type-7 back whose rx is IGNORED by the
+// engine (0x63DEE0: flagA=0 -> horizontal delta=0, byte-verified). This injects a
+// per-sheet horizontal scroll on the capture path; 0 = off (native vertical rain).
+static int g_rainSlant = 0;
+static int g_snowSlant = 0;   // R141: snowflake slant (type-7 back ignores rx)
+// R140: opt-in frame drivers + sandstorm tint override. All default off/neutral.
+static int g_groundFx = 0;      // 1=drive puddle/splash/accum/move _Frame() each tick
+static int g_swayBend = 0;      // 1=canvas-bend sway (root fixed, crown moves most)
+// R142: the stock sandstorm canvas (nightDesert/19) is intrinsically orange-red.
+// R141's 0,0,0 default left it that way and the user still saw red on wx7, so the
+// default is now a yellow-sand MULTIPLIER: red reduced, green kept, blue suppressed.
+static int g_sandTintR = 175;
+static int g_sandTintG = 255;
+static int g_sandTintB = 75;
+static int g_dustSeamFlip = 1;
+static int g_frontBackNoTint = 1;  // R143: rope-ladder rectangles on 104040000/1/2
+static int g_hideDesertGlowNight = 1;  // R144: hide desert.img 22..28 sun/halo at night
+static int g_dustParallax = -12;  // R146: injected dust sky ry (orig tuned -12); 100 caused Y-scroll
+static int g_skyParallax = -15;   // R146: injected gradient ry (orig tuned -15)
+static int g_coverParallax = 0;   // R147: g_back0 opaque cover ry; 0=pinned (no Y-scroll)
+static int g_forceHideNativeSky = 1;  // R147: hide map's own sky at night (kills reverse clouds)
+static int g_skyRepeatAsSky = 1;      // R148: repeat-no back is sky (fixes Magatia split cloud)
+// R149: native-sky fields, golden hour and sandstorm scenery dye.
+static std::string g_nativeSkyFields = "261000000";
+static std::string g_keepNativeSkyFields = "100000000";  // R150: Henesys cloud at dusk
+static std::string g_noSkyFields = "";                   // R150: opt-in full-stock fields
+// R151
+static std::string g_keepNativeSkyBanks = "grassySoil";  // 170 maps share this backdrop
+static int g_cloudMode = 1;                              // 0 stock / 1 native cloud / 2 injected opaque
+static int g_swayRope = 1, g_swayLadder = 0;             // player doesn't ride a ladder
+static int g_swayTreeMaxW = 300, g_swayTreeMaxH = 250;   // historical foliage band
+static int g_dawnR = 0xF2, g_dawnG = 0x9E, g_dawnB = 0xB8;
+static int g_duskR = 0xFF, g_duskG = 0x78, g_duskB = 0x28;   // warmer orange than R140 gold
+static float g_goldenStrength = 0.92f;
+static int g_sandTintScenery = 1;
+static int g_assassinBGateProbe = 0;  // R138c: 1=log type-3 predecessor at AddItem 0x68AB85 (route-B gate 3)
+// R152 route-B no-lunge: 0=off (probe-only behavior), 2=rewrite the type-3/+150
+// lunge to its type-8 origin at the AddItem entry (0x68AB85). Min/max |dx|
+// window and whether the window is required are config-tunable so lowering the
+// WZ lt.x lunge distance later only needs a config change, not a recompile.
+static int g_assassinDashMode = 0;
+static int g_assassinDashMinDist = 100;
+static int g_assassinDashMaxDist = 220;
+static int g_assassinDashRequireWindow = 1;
+static int g_assassinLungeMaxDy = 200; // R154: vertical lunge gate (cross-platform dy)
+// R166 (final): the assassination finisher (4221001) always lands on the spot.
+// One cave at 0x950DB4; the kill switch defaults to 1 because this is now the
+// shipped behaviour (teleport + flash-back + terrain gate + phantom touch gone).
+static int g_assassinFinisherInPlace = 1;
+// R167 diag (all default 0): read-only movement/attack tracing for the two
+// open reports (finisher missing nearby mobs, dash pulling back to a mob).
+static int g_assassinPosProbe = 0;
+static int g_assassinDashProbe = 0;
+static int g_assassinAtkProbe = 0;
+// R168 diag (default 0): landing-point probe 0x958096 + attack-data probe
+// 0x9529F4.  Read only; with the key at 0 the build behaves like j4.
+static int g_assassinSceneProbe = 0;
+// R169: finisher re-targeting (default 0 -- diagnostic build until verified).
+static int g_assassinFinisherRetarget = 0;
+extern "C" void WeatherLog_SetDiag(int v);
+extern "C" bool RememberPassword_Install(bool enable); // R188: 0262 记住密码（默认关）
 // R74: assassinNoRush 0=off (default), nonzero=cancel the 4221001 dash by
 // rewriting the packet endpoint + local coordinate back to the segment start.
 static int g_assassinNoRush = 0;
@@ -162,7 +277,82 @@ static bool g_banFist = false;
 static bool g_strengthenSewer = false;
 static bool g_unStopAttack = false;
 static bool g_unlockSP = false;
+// R182b: [optional] SnipeFix -- one-shot snipe (3221007) client-side branch.
+// 0x0078E4DB jne(0x75) -> jmp(0xEB), 2 bytes, no codecave. Off by default.
+static bool g_snipeFix = false;
 static bool g_autoFlashJump = false; // R105: [flashjump] AutoFlashJump, off by default
+// R184: job gate removal + dual-skill fallback + experimental up-jump.
+static bool g_fjAllowAllJobs = true;  // false = keep the historical 411/412-only gate
+static int  g_fjSkillId = 0;          // 0 = probe 4111006 then 14101004; else force that id
+static bool g_fjKeyProbe = false;     // R185: dump CInputSystem key state on each jump
+// R186: 上跳（↑ + 二段跳 = 垂直上冲）。0x96C031 是跳跃垂直速度计算点。
+// 键源改 Windows API：R185 keyprobe 实测 0xBEC33C 不是输入系统（w0=堆指针、
+// 索引读值不像键状态），[player+0x570] bit0 也证伪了（那是左右朝向，±350）。
+static bool g_fjUpJump = false;       // master switch for the up-jump cave
+static int  g_fjUpSpeed = -450;       // vertical speed used when up-jumping (more negative = higher)
+// R184: split the old all-or-nothing StrengthenSewer into per-skill keys.
+// 0 ms = leave the exe byte alone; >0 = verified immediate write.
+static int  g_horseStaggerMs = 0;      // 回马硬直  push imm16 @0x953055 (exe 480)
+static int  g_horseRushCdMs = 0;       // 回马 CD   add edi,imm32 @0x9530FD (exe 1960)
+static int  g_risingDragonCdMs = 0;    // 升龙 CD   mov eax,imm32 @0x953689 (exe 1000)
+static bool g_boneChargeSkip = false;  // 贯骨免蓄力 @0x968278 (免蓄力组第一项)
+static bool g_doubleSwingTerrain = false; // 一出双击无视地形 @0x950D96
+static bool g_doubleSwingNoLock = false;  // 一出双击取消复用锁 @0x950D48
+static bool g_standAttackNoLimit = false; // 站立重复攻击限制 @0x9536E0 (unStopAttack 同址)
+// R185: 连锁闪电/穿透箭无伤害衰减 + 穿透箭无蓄力（与 #10 同批）
+static bool g_noDamageDecay = false;      // 0x75C004 mov[esi],eax(89 06) -> jmp short(EB 00)
+static bool g_pierceNoCharge = false;     // 0x968048 jmp rel32 0x10EE -> 0x0007
+
+// R187: forum 0254 '能抄未上机' batch. Each site gets its own switch, default
+// OFF, with exact-byte verification before any write (foreign build => skip).
+static bool g_instantFinal    = false; // 0x95795E add eax,[ebp+0x14] -> add eax,0 (83 C0 00)
+static bool g_noTargetRush    = false; // 0x951348 -> 0x1C (落叶斩无需索敌/原地)
+static bool g_teleportAir     = false; // 0x957C2D je rel32 -> 6x NOP (瞬移空中)
+static bool g_boomerangAir    = false; // 0x950B4F rel32 -> 0x100 (一出双击空中)
+static bool g_dropCashItem    = false; // 0x4F350C/0x4F351E jne rel32 -> 6x NOP
+static bool g_npcFastText     = false; // 0x9A4482 jle short -> 2x NOP
+// R188: HurricaneFix 回滚——服主实测 banFist=1 已阻止暴风箭雨/速射击挥拳，此 patch 不再需要。
+static bool g_worldMapCap     = false; // 0x9EA032 0x8E(142) -> 0xB4(180)（服主闭合，保留键但暂不投入）
+static bool g_jumpCastMagic   = false; // 0x9539FA jnz(75 0F) -> jmp(EB 0F) 跳跃时魔法攻击
+static bool g_jumpCastArrow   = false; // 0x9559E5 jnz(75 2E) -> jmp(EB 2E) 跳跃时射箭
+
+// R200: legacy ChainHits (0x9828A5) removed -- CE proved that dispatch chain
+// is not on the chain-lightning path (five breakpoints all silent).
+// R193: real segment table at 0x955F16, driven by chainHitCount/chainHitCap.
+static bool g_chainHitCount = false;
+// R199: per-target hit cap for chain lightning (default 6). The kTable value
+// is clamped to this, so N=1 gives 6 instead of 12 (max x3 instead of x6).
+// Set 12 in config.ini to restore the original 12-hit behaviour.
+static long g_chainHitCap = 6;
+// R199: 5110000 Stun Mastery also applies to mage magic (C1 pipeline at
+// 0x79184E). Off by default; effect is NOT discounted (full WZ prop/damage).
+static bool g_magicStunCrit = false;
+// R201: opt-in stage probe for magicStunCrit. Off by default; when on, each
+// C1 hit logs [msc] hit/stage/level/prop/damage to DebugView.
+static bool g_magicStunDiag = false;
+
+// R211: skip the CLIENT LOCAL TICK number draw at 0x667684, keeping the 0xF6
+// server broadcast (one F6 per DOT, correct per-DOT values and expiry). Fixes
+// the multi-DOT case where the single-slot local tick only announced the last
+// DOT. Off by default; [optional] dotLocalTickNumberHide=1 to enable.
+// R214: that broadcaster has FOUR structurally identical groups (0x24C/ts45C,
+// 0x300/ts460, 0x2F0/ts464, linked list 0x39C). The Sin (fly) poison writes
+// BOTH 0x24C and 0x300 with the same 0xF2 short value, so r211 killed only one
+// of the two local copies and a 32767 stayed on screen next to F6's real
+// number (measured: both slots == 0x7FFF, sid 0x406465). Groups 1+2 now share
+// this key. Group 3 (call 0x667720) and group 4 (call 0x667794) untouched.
+static int g_dotLocalTickNumberHide = 0;
+
+// R212: force new fire-DOT skills onto the native orange tint path.
+// 0x66F193 loads skillId from [ebp-0x3c], then a switch maps a few hardcoded
+// IDs to an RGB colour in [ebp-0x10]. 2121003 (Fire Phoenix) and 5211004
+// (Flame Jet) land on 0x66F27A (orange 0x00FFA0A0); the new fire DOTs fall
+// through to the no-colour branch, which is why a later fire DOT wipes the
+// previous tint. The cave checks a 14-ID list and redirects those IDs to
+// 0x66F27A. skillId register/[ebp-0x3c] is left untouched, so the separate
+// mob mini-animation lookup still uses the original ID.
+// Off by default; config key [optional] fireDotTint=1.
+static int g_fireDotTint = 0;
 
 // R105: auto flash-jump (double-tap jump -> DoActiveSkill 4111006).
 // Lifted from flarum 0321 (post 2525) verbatim in mechanism; only jobs 411/412.
@@ -174,7 +364,8 @@ namespace FlashJump {
 	constexpr DWORD kDoActiveSkill = 0x00966F7A; // called, not hooked (PatchSite owns it)
 	constexpr DWORD kClientTick = 0x00987257;
 	constexpr size_t kJobCodeVtableOffset = 16;
-	constexpr int kSkillId = 4111006;
+	constexpr int kSkillA = 4111006; // 飞侠系二段跳
+	constexpr int kSkillB = 14101004; // 另一分支二段跳（同一「二段跳」名）
 	constexpr int kMinGapMs = 40;
 	constexpr int kMaxGapMs = 320;
 	constexpr int kRearmGapMs = 120;
@@ -190,6 +381,11 @@ namespace FlashJump {
 	static void* s_lastUser = nullptr;
 	static int s_lastJumpTick = 0;
 	static int s_lastFlashTick = 0;
+	// R186: armed = the next jump-speed calculation (0x96C031) should turn the
+	// jump into a straight vertical rise. Set right before casting the dash
+	// skill, consumed (and zeroed) by the cave, cleared on a failed cast.
+	static volatile int s_upArmed = 0;
+	static int s_upSpeed = -450;
 
 	static int GetJobCode(void* pUser) {
 		if (!pUser) return -1;
@@ -199,17 +395,29 @@ namespace FlashJump {
 		return fn ? fn(pUser) : -1;
 	}
 
+	static int s_cachedSkillId = 0; // 0 = not probed; reset when the local user changes
+
+	static bool CastSkill(void* pUser, int skillId) {
+		int nativeResult = 0;
+		const int r = s_doActiveSkill(pUser, skillId, 0, &nativeResult);
+		return (r != 0 || nativeResult == 3);
+	}
+
 	static void TryFlashJump(void* pUser) {
 		const int job = GetJobCode(pUser);
-		if (job != 411 && job != 412) {
+		// R184: the 411/412 gate is now config-controlled. 服主实测这两个职业码可用，
+		// 但其他分支同样有 14101004 二段跳，故默认放开（AllowAllJobs=true）。
+		if (!g_fjAllowAllJobs && job != 411 && job != 412) {
 			s_lastUser = pUser;
 			s_lastJumpTick = 0;
 			return;
 		}
+		(void)job;
 		if (s_lastUser != pUser) {
 			s_lastUser = pUser;
 			s_lastJumpTick = 0;
 			s_lastFlashTick = 0;
+			s_cachedSkillId = 0;
 		}
 		const int now = s_clientTick();
 		if (now - s_lastFlashTick < kRearmGapMs) {
@@ -219,12 +427,68 @@ namespace FlashJump {
 		const int gap = now - s_lastJumpTick;
 		s_lastJumpTick = now;
 		if (s_lastJumpTick <= 0 || gap < kMinGapMs || gap > kMaxGapMs) return;
-		int nativeResult = 0;
-		const int r = s_doActiveSkill(pUser, kSkillId, 0, &nativeResult);
-		if (r != 0 || nativeResult == 3) {
+
+		// R184: skill selection. Forced id wins; otherwise probe 4111006 then
+		// 14101004 once and cache which one the local client accepted.
+		// R186: arm the up-jump cave when ↑ is held at the moment of the cast.
+		// GetAsyncKeyState, not the client's input system: keyprobe proved
+		// 0xBEC33C is not a usable key-state root in this exe.
+		s_upArmed = (g_fjUpJump && (GetAsyncKeyState(VK_UP) & 0x8000)) ? 1 : 0;
+		int usedId = 0;
+		bool ok = false;
+		if (g_fjSkillId == kSkillA || g_fjSkillId == kSkillB) {
+			usedId = g_fjSkillId;
+			ok = CastSkill(pUser, usedId);
+		} else if (s_cachedSkillId) {
+			usedId = s_cachedSkillId;
+			ok = CastSkill(pUser, usedId);
+		} else {
+			usedId = kSkillA;
+			ok = CastSkill(pUser, usedId);
+			if (!ok) {
+				usedId = kSkillB;
+				ok = CastSkill(pUser, usedId);
+			}
+			if (ok) s_cachedSkillId = usedId;
+		}
+		if (ok) {
 			s_lastFlashTick = now;
 			s_lastJumpTick = 0;
+		} else {
+			s_upArmed = 0; // no dash happened -> never convert a later normal jump
 		}
+	}
+
+	// R185: key-state probe for the up-jump prerequisite. WAND_EXT lists
+	// CInputSystem @0xBEC33C with key state at +0x824[vk], but MEMORY warns the
+	// global roots in this exe are unreliable, so we print both interpretations
+	// (0xBEC33C as a pointer to the object, and as the object itself) plus both
+	// indexing conventions: Set1 scan code vs Windows VK. ↑ = scan 0x48 / VK 0x26,
+	// space = scan 0x39 / VK 0x20.
+	static constexpr DWORD kInputSystem = 0xBEC33C;
+	static void KeyProbe() {
+		static DWORD last = 0;
+		const DWORD now = GetTickCount();
+		if (now - last < 150) return;
+		last = now;
+		char b[176];
+		const unsigned char* raw = reinterpret_cast<const unsigned char*>(kInputSystem);
+		unsigned int word0 = 0;
+		memcpy(&word0, raw, 4);
+		const unsigned char* asPtr = reinterpret_cast<const unsigned char*>(word0);
+		unsigned int up48 = 0, up26 = 0, sp39 = 0, sp20 = 0;
+		unsigned int a48 = 0, a26 = 0, a39 = 0, a20 = 0;
+		if (asPtr) {
+			up48 = asPtr[0x824 + 0x48]; up26 = asPtr[0x824 + 0x26];
+			sp39 = asPtr[0x824 + 0x39]; sp20 = asPtr[0x824 + 0x20];
+		}
+		// second interpretation: 0xBEC33C is the object base itself
+		a48 = raw[0x824 + 0x48]; a26 = raw[0x824 + 0x26];
+		a39 = raw[0x824 + 0x39]; a20 = raw[0x824 + 0x20];
+		wsprintfA(b,
+			"[keyprobe] w0=%08X ptr(48=%u 26=%u 39=%u 20=%u) self(48=%u 26=%u 39=%u 20=%u)\r\n",
+			word0, up48, up26, sp39, sp20, a48, a26, a39, a20);
+		OutputDebugStringA(b);
 	}
 
 	static int __fastcall JumpHook(void* pUser, void* /*edx*/, int a2) {
@@ -232,12 +496,375 @@ namespace FlashJump {
 		if (!pUser) return result;
 		__try { TryFlashJump(pUser); }
 		__except (EXCEPTION_EXECUTE_HANDLER) { }
+		if (g_fjKeyProbe) {
+			__try { KeyProbe(); }
+			__except (EXCEPTION_EXECUTE_HANDLER) { }
+		}
 		return result;
+	}
+
+	// R186: up-jump cave at 0x0096C031. Original 5 bytes are B9 06 FF FF FF
+	// (mov ecx, 0xFFFFFF06 = -250). Per the surrounding code:
+	//   0x96c02b lea eax,[eax+eax*4] / shl eax,2   -> eax = jump-force * 20
+	//   0x96c031 mov ecx,-250 / sub ecx,eax        -> ecx = vertical speed
+	//   0x96c039 mov [ebp+8],ecx                   -> vertical (negative = up)
+	//   [ebp+0xc]                                  -> horizontal speed
+	// When armed: horizontal := 0, vertical := s_upSpeed - eax. Resume at
+	// 0x96c038 (push ecx / mov [ebp+8],ecx) with the exact same stack shape.
+	__declspec(naked) void FlashJumpUpCave(void) {
+		__asm {
+			push edx
+			mov  edx, dword ptr [s_upArmed]
+			test edx, edx
+			jz   short uj_native
+			mov  dword ptr [s_upArmed], 0
+			mov  dword ptr [ebp + 0xc], 0
+			pop  edx
+			mov  ecx, dword ptr [s_upSpeed]
+			sub  ecx, eax
+			push 0x0096C038
+			ret
+		uj_native:
+			pop  edx
+			mov  ecx, 0xFFFFFF06
+			sub  ecx, eax
+			push 0x0096C038
+			ret
+		}
 	}
 
 	static void Install() {
 		Memory::SetHook(true, reinterpret_cast<void**>(&s_jump),
 			reinterpret_cast<void*>(JumpHook));
+	}
+}
+
+// R190: chain lightning 2221006 extra hits. Native code at 0x9828A5:
+//   8B 4D 0C              mov ecx,[ebp+0xC]        ; skill object
+//   81 39 4A 1C 23 00     cmp dword ptr [ecx],0x231C4A ; HEAL
+//   8B 45 B8              mov eax,[ebp-0x48]
+//   75 09                 jne 0x9828BC
+//   C7 45 08 01 00 00 00  mov dword ptr [ebp+8],1   ; HEAL = 1 segment
+//   33 C0                 xor eax,eax
+//   0x9828BC              and dword ptr [ebp-0x4C],0
+// Cave replaces the first 5 bytes, reproduces HEAL and all other skills, and
+// adds one case: skill 0x21E3CE -> [ebp+8] = kTable[N-1] with N in [1,6].
+// kTable = {12,6,4,3,2,2}: N=5 floor(10/5)=2 (服主 11-25 拍板).
+static bool R42VerifyBytes(DWORD va, const unsigned char* expected, int n); // fwd decl
+// R193: real chain-lightning segment hook. 0x955F16 is the 6-byte
+// `jle 0x956731` immediately after `mov [ebp-0x2C],eax` (eax = target count
+// returned by 0x67886D). [ebp-0x64] is the per-target hit count = attackCount
+// clamped to 15 (set at 0x955B8C), consumed by the repeat loop 0x956951..0x956ACC
+// and passed to C1 at 0x956879. kTable{N-1} keeps total hits at 12 for N=1..6.
+// The final `cmp [ebp-0x2C],0` exactly reproduces the flags of the original
+// `test eax,eax` at 0x955F11, so the relocated jle behaves identically.
+namespace ChainHitCount {
+	static const unsigned char kTable[6] = { 12, 6, 4, 3, 2, 2 };
+
+	__declspec(naked) static void Cave(void) {
+		__asm {
+			cmp  byte ptr [g_chainHitCount], 0
+			je   short chc_native
+			mov  eax, dword ptr [ebp - 0x2C]     ; N targets (0x67886D result)
+			test eax, eax
+			jle  short chc_native
+			cmp  eax, 6
+			jle  short chc_ok
+			mov  eax, 6
+		chc_ok:
+			dec  eax
+			movzx eax, byte ptr [kTable + eax]
+			; R199: clamp per-target hits to g_chainHitCap (default 6).
+			; N=1: 12 -> 6 (max x3); N=2..6 unchanged (6/4/3/2/2).
+			; Set chainHitCap=12 to restore the full 12-hit behaviour.
+			mov  ecx, dword ptr [g_chainHitCap]
+			test ecx, ecx
+			jle  short chc_store               ; cap<=0: keep kTable value
+			cmp  eax, ecx
+			jle  short chc_store
+			mov  eax, ecx
+		chc_store:
+			mov  dword ptr [ebp - 0x64], eax     ; per-target hit count
+		chc_native:
+			cmp  dword ptr [ebp - 0x2C], 0       ; replay 0x955F11 flags
+			jle  short chc_skip
+			push 0x00955F1C
+			ret
+		chc_skip:
+			push 0x00956731
+			ret
+		}
+	}
+
+	static void Install() {
+		static const unsigned char exp[] = {
+			0x0F, 0x8E, 0x15, 0x08, 0x00, 0x00
+		};
+		if (!R42VerifyBytes(0x955F16, exp, 6)) return; // foreign build: skip
+		Memory::CodeCave(reinterpret_cast<void*>(Cave), 0x955F16, 6);
+	}
+}
+
+// R199: 5110000 Stun Mastery for mage magic. C1 (0x791617) has an identical
+// passive-crit injection block at 0x7917F1..0x79184B for skill 22140000, but
+// its roster lacks 5110000. We extend at 0x79184E, right after [ebp-0x24]
+// (crit damage total) is finalised and before the single crit roll.
+// Structure mirrors PDamage's 0x78E1D3..0x78E253 block verbatim:
+//   stun gate [target+0x94]!=0 (target = [ebp+0x18], user CE-confirmed),
+//   getSkillLevel(0x4DF8F0=5110000) via 0x7616F6, 0x416563 protected reads,
+//   prop(+0xF4) clamped <=100 -> [ebp+0xC] (crit rate),
+//   damage(+0xD0) raw -> [ebp-0x24] (crit damage). No discount.
+// Native path replays 0x79184E..0x791853 byte-exact; EAX/ECX preserved.
+// R201: stage counters, only printed when magicStunDiag=1.
+static volatile long g_mscStage = 0;
+static volatile long g_mscHits = 0;
+static volatile long g_mscLevel = 0;
+static volatile long g_mscProp = 0;
+static volatile long g_mscDamage = 0;
+// R201b: raw values even on the failing path (pointers printed as low 32-bit hex).
+static volatile long g_mscRawLevel = 0;
+static volatile long g_mscChr = 0;
+static volatile long g_mscMgr = 0;
+static volatile long g_mscTarget = 0;
+
+static void MscTrace(void)
+{
+	if (!g_magicStunDiag) return;
+	char b[256];
+	wsprintfA(b, "[msc] hit=%d stage=%d lvl=%d raw=%d chr=%08X mgr=%08X tgt=%08X prop=%d dmg=%d\r\n",
+		g_mscHits, g_mscStage, g_mscLevel, g_mscRawLevel,
+		g_mscChr, g_mscMgr, g_mscTarget, g_mscProp, g_mscDamage);
+	OutputDebugStringA(b);
+}
+
+namespace MagicStunCrit {
+	__declspec(naked) static void Cave(void) {
+		__asm {
+			cmp  byte ptr [g_magicStunCrit], 0
+			je   short msc_native
+			push ebx
+			push esi
+			push edi
+			mov  dword ptr [g_mscStage], 0
+			inc  dword ptr [g_mscHits]
+			mov  dword ptr [g_mscLevel], 0
+			mov  dword ptr [g_mscProp], 0
+			mov  dword ptr [g_mscDamage], 0
+			; stun gate: [ebp+0x18] is the mob (CE-confirmed in R198); +0x94 is the stun flag
+			mov  ecx, dword ptr [ebp + 0x18]
+			test ecx, ecx
+			jz   short msc_done
+			mov  dword ptr [g_mscTarget], ecx
+			cmp  dword ptr [ecx + 0x94], 0
+			je   short msc_done
+			mov  dword ptr [g_mscStage], 1
+			; getSkillLevel(5110000, chr=[ebp+8]) -> level in eax.
+			; Use [ebp+0x40] as the level-out slot: same slot the native
+			; 22140000 block uses at 0x7917F7, and it is overwritten again
+			; at 0x791861 right after our hook, so it is safe here.
+			; Do NOT use [ebp+0x24] -- that is C1's 8th stack argument.
+			and  dword ptr [ebp + 0x40], 0
+			lea  eax, [ebp + 0x40]
+			push eax                             ; level out
+			push 0x4DF8F0                        ; 5110000
+			push dword ptr [ebp + 8]             ; chr
+			; 🔴 R202a: MASM emits B9 (mov ecx,imm32) for the literal form
+			; `mov ecx, dword ptr [0xBE78DC]` -- i.e. the ADDRESS, not the
+			; manager pointer. r201b log `mgr=00BE78DC` proved it; getSkillLevel
+			; then uses ecx+4 as a table base and returns 0 -> raw=0.
+			; Force a real dereference through a register: BA imm32 / 8B 0A.
+			push edx
+			mov  edx, 0xBE78DC
+			mov  ecx, dword ptr [edx]
+			pop  edx
+			mov  dword ptr [g_mscMgr], ecx
+			; 0x7616F6 = ret 0xC (stdcall, 3 args auto-cleaned).
+			; 0x760F23 = ret 4   (stdcall, 1 arg auto-cleaned).
+			; 0x416563 = cdecl   -- CALLER must clean 2 args.
+			; naked asm cannot encode `call imm32` (C2415) -- use
+			; register-indirect `mov eax,imm / call eax`.
+			mov  eax, 0x7616F6
+			call eax                             ; -> eax = level, ret 0xC
+			mov  dword ptr [g_mscRawLevel], eax
+			mov  ecx, dword ptr [ebp + 8]
+			mov  dword ptr [g_mscChr], ecx
+			mov  eax, dword ptr [g_mscRawLevel]
+			test eax, eax
+			jle  short msc_done
+			mov  dword ptr [g_mscStage], 2
+			mov  dword ptr [g_mscLevel], eax
+			mov  edi, eax                        ; level
+			; 0x760F23 is fastcall: ecx = level-out value, stack arg = level
+			mov  ecx, dword ptr [ebp + 0x40]
+			test ecx, ecx
+			jz   short msc_done
+			push edi
+			mov  eax, 0x760F23
+			call eax                             ; -> eax = skill entry, ret 4
+			test eax, eax
+			jz   short msc_done
+			mov  dword ptr [g_mscStage], 3
+			mov  esi, eax                        ; skill entry
+			; prop = [entry+0xF4], clamp <=100, add to [ebp+0xC]
+			push dword ptr [esi + 0xFC]
+			lea  eax, [esi + 0xF4]
+			push eax
+			mov  eax, 0x416563
+			call eax                             ; -> eax = prop (cdecl)
+			add  esp, 8                          ; caller cleans the 2 args
+			cmp  eax, 100
+			jle  short msc_prop_ok
+			mov  eax, 100
+		msc_prop_ok:
+			mov  dword ptr [g_mscProp], eax
+			add  dword ptr [ebp + 0xC], eax
+			; damage = [entry+0xD0], raw, add to [ebp-0x24]
+			push dword ptr [esi + 0xD8]
+			lea  eax, [esi + 0xD0]
+			push eax
+			mov  eax, 0x416563
+			call eax                             ; -> eax = damage (cdecl)
+			add  esp, 8                          ; caller cleans the 2 args
+			mov  dword ptr [g_mscDamage], eax
+			add  dword ptr [ebp - 0x24], eax
+			mov  dword ptr [g_mscStage], 4
+		msc_done:
+			mov  eax, offset MscTrace
+			call eax
+			pop  edi
+			pop  esi
+			pop  ebx
+		msc_native:
+			; replay overwritten 0x79184E..0x791853 (5 bytes):
+			; mov ecx,[ebp+0x1C] / test ecx,ecx
+			mov  ecx, dword ptr [ebp + 0x1C]
+			test ecx, ecx
+			push 0x00791853
+			ret
+		}
+	}
+
+	static void Install() {
+		// original 5 bytes at 0x79184E: 8B 4D 1C 85 C9
+		static const unsigned char exp[] = { 0x8B, 0x4D, 0x1C, 0x85, 0xC9 };
+		if (!R42VerifyBytes(0x79184E, exp, 5)) return; // foreign build: skip
+		Memory::CodeCave(reinterpret_cast<void*>(Cave), 0x79184E, 5);
+	}
+}
+
+// R211: skip the CLIENT LOCAL TICK's number draw only.
+// 0x667684 is the local 1s-tick call to 0x6691D3 (E8 4A 1B 00 00). The next
+// instruction 0x667689 (mov [ebx+0x45C],esi) updates the tick timestamp and is
+// deliberately kept, so the state machine still advances normally.
+// The F6 pipeline uses a DIFFERENT call site (0x66C6E4), as do all ordinary
+// attacks, so patching here cannot touch the authoritative number, tint,
+// mini-animation, or any other attack's damage numbers.
+namespace DotLocalTickNumberHide {
+	// group 1: value mob+0x24C, timestamp +0x45C, call @0x667684
+	__declspec(naked) static void Cave1(void) {
+		__asm {
+			cmp  dword ptr [g_dotLocalTickNumberHide], 0
+			je   short g1_native
+			; switch on: E9 entry does NOT push a return address, so ESP points
+			; straight at the 4 dword args pushed at 0x66767E..0x667681.
+			; Drop them, then resume at 0x667689 (timestamp store kept).
+			add  esp, 0x10
+			push 0x00667689
+			ret
+		g1_native:
+			; replay the original 5-byte call E8 4A 1B 00 00 -> 0x6691D3
+			push 0x00667689
+			push 0x006691D3
+			ret
+		}
+	}
+
+	// group 2: value mob+0x300, timestamp +0x460, call @0x6676D2
+	// R214: mirror slot of group 1; the Sin poison fills both, so both local
+	// copies must go or the second one still shows the short-capped 32767.
+	__declspec(naked) static void Cave2(void) {
+		__asm {
+			cmp  dword ptr [g_dotLocalTickNumberHide], 0
+			je   short g2_native
+			add  esp, 0x10
+			push 0x006676D7
+			ret
+		g2_native:
+			; replay the original 5-byte call E8 FC 1A 00 00 -> 0x6691D3
+			push 0x006676D7
+			push 0x006691D3
+			ret
+		}
+	}
+
+	static void Install() {
+		static const unsigned char e1[] = { 0xE8, 0x4A, 0x1B, 0x00, 0x00 };
+		static const unsigned char e2[] = { 0xE8, 0xFC, 0x1A, 0x00, 0x00 };
+		if (R42VerifyBytes(0x667684, e1, 5))
+			Memory::CodeCave(reinterpret_cast<void*>(Cave1), 0x667684, 5);
+		if (R42VerifyBytes(0x6676D2, e2, 5))
+			Memory::CodeCave(reinterpret_cast<void*>(Cave2), 0x6676D2, 5);
+	}
+}
+
+// R212: force a new fire DOT onto the native orange tint path.
+// 0x66F193 original bytes: 8B 45 C4 (mov eax,[ebp-0x3c] = skillId)
+//                         B9 BE BC 21 00 (mov ecx,0x21bcbe)
+//                         then cmp eax,ecx at 0x66F19B.
+// Cave replays both instructions, then if skillId is one of the 14 new fire
+// DOT IDs redirects to 0x66F27A (mov [ebp-0x10],0xFFA0A0 -> orange). Otherwise
+// it resumes at 0x66F19B. [ebp-0x3c] is NOT modified, so the mob mini-animation
+// lookup in the separate 0x78C7AB/0x78C7E8 path still sees the original ID.
+namespace FireDotTint {
+	__declspec(naked) static void Cave(void) {
+		__asm {
+			mov  eax, dword ptr [ebp - 0x3c]   ; replay: skillId
+			mov  ecx, 0x21bcbe                 ; replay: mov ecx,0x21bcbe
+
+			; --- 14 new fire DOT IDs -> orange exit 0x66F27A ---
+			cmp  eax, 0x00127a7b               ; 1211003
+			je   short ft_orange
+			cmp  eax, 0x00127a7c               ; 1211004
+			je   short ft_orange
+			cmp  eax, 0x00200f0c               ; 2101004
+			je   short ft_orange
+			cmp  eax, 0x0020361a               ; 2111002
+			je   short ft_orange
+			cmp  eax, 0x00205d2f               ; 2121007
+			je   short ft_orange
+			cmp  eax, 0x0021e3cd               ; 2221005
+			je   short ft_orange
+			cmp  eax, 0x002f785b               ; 3111003
+			je   short ft_orange
+			cmp  eax, 0x002f9f6e               ; 3121006
+			je   short ft_orange
+			cmp  eax, 0x00b71eec               ; 12001004
+			je   short ft_orange
+			cmp  eax, 0x00b8a58a               ; 12101002
+			je   short ft_orange
+			cmp  eax, 0x00b8a58e               ; 12101006
+			je   short ft_orange
+			cmp  eax, 0x00b8cc9b               ; 12111003
+			je   short ft_orange
+			cmp  eax, 0x00b8cc9c               ; 12111004
+			je   short ft_orange
+			cmp  eax, 0x00b8cc9e               ; 12111006
+			je   short ft_orange
+
+			push 0x0066f19b                    ; native: cmp eax,ecx
+			ret
+		ft_orange:
+			push 0x0066f27a                    ; mov [ebp-0x10],0xFFA0A0 (橘)
+			ret
+		}
+	}
+
+	static void Install() {
+		static const unsigned char exp[] = {
+			0x8B, 0x45, 0xC4, 0xB9, 0xBE, 0xBC, 0x21, 0x00
+		};
+		if (!R42VerifyBytes(0x66F193, exp, 8)) return; // foreign build: skip
+		Memory::CodeCave(reinterpret_cast<void*>(Cave), 0x66F193, 8);
 	}
 }
 
@@ -390,7 +1017,7 @@ static void InstallEquipCompare() {
 }
 
 static void ApplyNativePatches(bool banFist, bool strengthenSewer,
-							   bool unStopAttack, bool unlockSP)
+							   bool unStopAttack, bool unlockSP, bool snipeFix)
 {
 	// banFist: ranged melee must not draw the fist swing.
 	//   0x009516C3  je(0x84) -> jns(0x89)
@@ -418,6 +1045,16 @@ static void ApplyNativePatches(bool banFist, bool strengthenSewer,
 			Memory::WriteInt(0x008AD01B, 0x208); // 0x8AD227 - 0x8AD01A - 5
 		}
 	}
+	// R182b SnipeFix: one-shot snipe 3221007. 交付-技改窗-一击要害箭 §6 P4.
+	//   0x0078E4DB  jne(0x75) -> jmp(0xEB), 2B, must be WriteByte not codecave.
+	//   Static check 11-24: BeiDou.exe bytes @0x78E4DB = 75 7A (PASS).
+	//   Server (4ac2be6) + WZ (322.img damage=1000/attackCount=1) already live.
+	if (snipeFix) {
+		static const unsigned char exp[] = { 0x75, 0x7A };
+		if (R42VerifyBytes(0x0078E4DB, exp, 2)) {
+			Memory::WriteByte(0x0078E4DB, 0xEB);
+		}
+	}
 	// StrengthenSewer: five byte sites, applied atomically (all match or none).
 	//   ZiMo 0x10011923..0x10011966. Values are the exact writes from ZiMo.
 	if (strengthenSewer) {
@@ -441,6 +1078,158 @@ static void ApplyNativePatches(bool banFist, bool strengthenSewer,
 			Memory::WriteShort(0x009530FD, 0x04B3);
 			Memory::WriteShort(0x00953689, 0x0100);
 		}
+	}
+}
+
+// R184: per-skill split of the old all-or-nothing StrengthenSewer. Each site
+// verifies the shipped exe bytes (or the already-applied StrengthenSewer value)
+// before writing, so a different client build is skipped instead of crashing.
+// ms keys: 0 = untouched, >0 = verified 16-bit immediate write.
+static void ApplySplitPatches() {
+	// 回马硬直: push imm16 at 0x953054+1, exe 0x01E0 = 480ms
+	if (g_horseStaggerMs > 0 && g_horseStaggerMs <= 0xFFFF) {
+		static const unsigned char exNative[] = { 0xE0, 0x01 };
+		static const unsigned char exSewer[]  = { 0xFE, 0x00 };
+		if (R42VerifyBytes(0x953055, exNative, 2) || R42VerifyBytes(0x953055, exSewer, 2))
+			Memory::WriteShort(0x953055, (unsigned short)g_horseStaggerMs);
+	}
+	// 回马 CD: add edi,imm32 at 0x9530FB+2, exe 0x07A8 = 1960ms
+	if (g_horseRushCdMs > 0 && g_horseRushCdMs <= 0xFFFF) {
+		static const unsigned char exNative[] = { 0xA8, 0x07 };
+		static const unsigned char exSewer[]  = { 0xB3, 0x04 };
+		if (R42VerifyBytes(0x9530FD, exNative, 2) || R42VerifyBytes(0x9530FD, exSewer, 2))
+			Memory::WriteShort(0x9530FD, (unsigned short)g_horseRushCdMs);
+	}
+	// 升龙 CD: mov eax,imm32 at 0x953688+1, exe 0x03E8 = 1000ms
+	if (g_risingDragonCdMs > 0 && g_risingDragonCdMs <= 0xFFFF) {
+		static const unsigned char exNative[] = { 0xE8, 0x03 };
+		static const unsigned char exSewer[]  = { 0x00, 0x01 };
+		if (R42VerifyBytes(0x953689, exNative, 2) || R42VerifyBytes(0x953689, exSewer, 2))
+			Memory::WriteShort(0x953689, (unsigned short)g_risingDragonCdMs);
+	}
+	// 贯骨免蓄力: jmp rel32 at 0x968278 (exe E9 BE 0E 00 00 -> E9 E9 19 00 00)
+	if (g_boneChargeSkip) {
+		static const unsigned char exNative[] = { 0xE9, 0xBE, 0x0E, 0x00 };
+		static const unsigned char exSewer[]  = { 0xE9, 0xE9, 0x19, 0x00 };
+		if (R42VerifyBytes(0x968278, exNative, 4) || R42VerifyBytes(0x968278, exSewer, 4))
+			Memory::WriteInt(0x968278, 0x19E9);
+	}
+	// 一出双击无视地形: je rel8 0x0E -> 0x2A at 0x950D96
+	if (g_doubleSwingTerrain) {
+		static const unsigned char exp[] = { 0x0E };
+		if (R42VerifyBytes(0x950D96, exp, 1)) Memory::WriteByte(0x950D96, 0x2A);
+	}
+	// 一出双击取消复用锁: je(0x74) -> jmp(0xEB) at 0x950D48 (0429 post #1)
+	if (g_doubleSwingNoLock) {
+		static const unsigned char exp[] = { 0x74 };
+		if (R42VerifyBytes(0x950D48, exp, 1)) Memory::WriteByte(0x950D48, 0xEB);
+	}
+	// 站立重复攻击限制: jle(0x7E) -> jmp(0xEB) at 0x9536E0 (same as unStopAttack)
+	if (g_standAttackNoLimit) {
+		static const unsigned char exp[] = { 0x7E };
+		static const unsigned char applied[] = { 0xEB };
+		if (R42VerifyBytes(0x9536E0, exp, 1)) Memory::WriteByte(0x9536E0, 0xEB);
+		else if (!R42VerifyBytes(0x9536E0, applied, 1)) { /* foreign build: skip */ }
+	}
+	// R185 连锁闪电/穿透箭无伤害衰减: 0x75C004 mov [esi],eax(89 06) -> jmp short(EB 00).
+	// Skipping the store leaves each target's original (undecayed) damage in place.
+	if (g_noDamageDecay) {
+		static const unsigned char exp[] = { 0x89, 0x06 };
+		if (R42VerifyBytes(0x75C004, exp, 2)) {
+			Memory::WriteByte(0x75C004, 0xEB);
+			Memory::WriteByte(0x75C005, 0x00);
+		}
+	}
+	// R185 穿透箭无蓄力: 0x968048 jmp rel32 0x10EE -> 0x0007 (forum 0254).
+	if (g_pierceNoCharge) {
+		static const unsigned char exp[] = { 0xE9, 0xEE, 0x10, 0x00, 0x00 };
+		if (R42VerifyBytes(0x968048, exp, 5)) {
+			Memory::WriteByte(0x968048, 0xE9);
+			Memory::WriteInt(0x968049, 0x0007);
+		}
+	}
+	// R186 上跳 cave: 0x96C031 mov ecx,0xFFFFFF06 (B9 06 FF FF FF) -> jmp cave.
+	// Cave zeroes the horizontal speed and loads g_fjUpSpeed when armed.
+	if (g_fjUpJump) {
+		FlashJump::s_upSpeed = g_fjUpSpeed;
+		static const unsigned char exp[] = { 0xB9, 0x06, 0xFF, 0xFF, 0xFF };
+		if (R42VerifyBytes(0x0096C031, exp, 5)) {
+			Memory::CodeCave(reinterpret_cast<void*>(FlashJump::FlashJumpUpCave),
+							 0x0096C031, 5);
+		}
+	}
+	// R200: legacy ChainHits removed (dead dispatch chain).
+	// R193: new-anchor segment table at 0x955F16 (independent switch).
+	if (g_chainHitCount) ChainHitCount::Install();
+	// R199: 5110000 Stun Mastery on mage magic (C1 at 0x79184E).
+	if (g_magicStunCrit) MagicStunCrit::Install();
+	if (g_dotLocalTickNumberHide) DotLocalTickNumberHide::Install();
+	if (g_fireDotTint) FireDotTint::Install();
+}
+
+// R187: forum 0254 '能抄未上机' batch (8 items). All default OFF. Every site
+// verifies the exact exe bytes first; a foreign build silently skips that item.
+// Byte references: base-hooks/计划-GMS083能抄基址落地清单-20261124.md §1.2.
+static void ApplyForumBatch() {
+	// #1 瞬发终极 @0x95795E: add eax,[ebp+0x14] (03 45 14) -> add eax,0 (83 C0 00)
+	if (g_instantFinal) {
+		static const unsigned char exp[] = { 0x03, 0x45, 0x14 };
+		static const unsigned char rep[] = { 0x83, 0xC0, 0x00 };
+		if (R42VerifyBytes(0x95795E, exp, 3)) {
+			Memory::WriteByte(0x95795E, rep[0]);
+			Memory::WriteByte(0x95795F, rep[1]); // 0xC0
+			Memory::WriteByte(0x957960, rep[2]); // 0x00
+		}
+	}
+	// #3 落叶斩无需索敌/原地 @0x951348: write 0x1C (exe byte = 0x3D)
+	// (verify covers @0x951347..; byte patched is +1 as per forum).
+	if (g_noTargetRush) {
+		static const unsigned char exp[] = { 0x74, 0x46, 0x3D };
+		if (R42VerifyBytes(0x951347, exp, 3)) Memory::WriteByte(0x951348, 0x1C);
+	}
+	// #6 瞬移空中 @0x957C2D: je rel32 (0F 84 FD 04 00 00) -> 6x NOP
+	if (g_teleportAir) {
+		static const unsigned char exp[] = { 0x0F, 0x84, 0xFD, 0x04, 0x00, 0x00 };
+		unsigned char nops[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+		if (R42VerifyBytes(0x957C2D, exp, 6)) Memory::WriteByteArray(0x957C2D, nops, 6);
+	}
+	// #8 一出双击空中 @0x950B4F: rel32 -> 0x950C53-(0x950B4D+6) = 0x100
+	if (g_boomerangAir) {
+		static const unsigned char exp[] = { 0xF3, 0x00, 0x00, 0x00 };
+		if (R42VerifyBytes(0x950B4F, exp, 4)) Memory::WriteInt(0x950B4F, 0x100);
+	}
+	// #11 允许丢弃现金道具 @0x4F350C / @0x4F351E: jne rel32 -> 6x NOP
+	if (g_dropCashItem) {
+		static const unsigned char exp1[] = { 0x0F, 0x85, 0x6B, 0x03, 0x00, 0x00 };
+		static const unsigned char exp2[] = { 0x0F, 0x85, 0x59, 0x03, 0x00, 0x00 };
+		unsigned char nops[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+		if (R42VerifyBytes(0x4F350C, exp1, 6)) Memory::WriteByteArray(0x4F350C, nops, 6);
+		if (R42VerifyBytes(0x4F351E, exp2, 6)) Memory::WriteByteArray(0x4F351E, nops, 6);
+	}
+	// #12 NPC 对话速显 @0x9A4482: jle short (7E 1D) -> 2x NOP
+	if (g_npcFastText) {
+		static const unsigned char exp[] = { 0x7E, 0x1D };
+		unsigned char nops[2] = { 0x90, 0x90 };
+		if (R42VerifyBytes(0x9A4482, exp, 2)) Memory::WriteByteArray(0x9A4482, nops, 2);
+	}
+	// R188: #13 HurricaneFix 已回滚——服主实测 banFist=1 已阻止暴风箭雨/速射击挥拳，
+	// 这 4 处 je 改写不再需要，代码删除（config 键同步移除）。
+	// R188 跳跃时施法: jnz(short) -> jmp(short)，仅第 1 字节 75 -> EB，位移不变。
+	//   #A 跳跃时魔法攻击 @0x9539FA: 75 0F -> EB 0F
+	//   #B 跳跃时射箭     @0x9559E5: 75 2E -> EB 2E
+	if (g_jumpCastMagic) {
+		static const unsigned char exp[] = { 0x75, 0x0F };
+		if (R42VerifyBytes(0x9539FA, exp, 2)) Memory::WriteByte(0x9539FA, 0xEB);
+	}
+	if (g_jumpCastArrow) {
+		static const unsigned char exp[] = { 0x75, 0x2E };
+		if (R42VerifyBytes(0x9559E5, exp, 2)) Memory::WriteByte(0x9559E5, 0xEB);
+	}
+	// #14 大地图上限 @0x9EA032: 0x8E(142) -> 0xB4(180).
+	// exe full = 81 FE 8E 00 00 00 (cmp esi,0x8E). R102 误标已写、R103 订正未生效.
+	if (g_worldMapCap) {
+		static const unsigned char exp[] = { 0x81, 0xFE, 0x8E, 0x00, 0x00, 0x00 };
+		if (R42VerifyBytes(0x9EA030, exp, 6)) Memory::WriteByte(0x9EA032, 0xB4);
 	}
 }
 
@@ -509,10 +1298,82 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_assassinGuard = reader.GetInteger("optional", "assassinGuard", 0);
 			g_assassinBonus = reader.GetInteger("optional", "assassinBonus", 0);
 			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
+			g_mistBoxCheck = reader.GetInteger("optional", "mistBoxCheck", 0);
+			g_bossDmgLocal = reader.GetInteger("optional", "bossDmgLocal", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
+			g_assassinDashMax = reader.GetInteger("optional", "assassinDashMax", 0);
+			g_assassinDashApply = reader.GetInteger("optional", "assassinDashApply", 0);
+			g_rememberPassword = reader.GetBoolean("optional", "RememberPassword", false);
+			g_weatherWind       = reader.GetInteger("weather", "weatherWind", 0);
+			g_weatherWindSpread = reader.GetInteger("weather", "weatherWindSpread", 150);
+			g_weatherWindGust   = reader.GetInteger("weather", "weatherWindGust", 300);
+			g_weatherWindCalm   = reader.GetInteger("weather", "weatherWindCalm", 0);
+			g_weatherWindProbe  = reader.GetInteger("weather", "weatherWindProbe", 0);
+			g_weatherWindSandMin   = reader.GetInteger("weather", "windSandMin", 1200);
+			g_weatherWindSandMax   = reader.GetInteger("weather", "windSandMax", 1800);
+			g_weatherWindSandSpread= reader.GetInteger("weather", "windSandSpread", 260);
+			g_weatherWindBlizzMin  = reader.GetInteger("weather", "windBlizzMin", 150);
+			g_weatherWindSnowSlantMin = reader.GetInteger("weather", "windSnowSlantMin", 45);
+			g_weatherWindSnowSlantMax = reader.GetInteger("weather", "windSnowSlantMax", 75);
+			g_weatherWindSnowSpread= reader.GetInteger("weather", "windSnowSpread", 90);
+			g_windDriftDir      = reader.GetInteger("weather", "windDriftDir", -1);
+			g_weatherFull       = reader.GetInteger("weather", "weatherFull", 0);
+			g_weatherDiag       = reader.GetInteger("weather", "weatherDiag", 0);
+			g_swayLeanMax       = reader.GetFloat("weather", "swayLeanMax", 0.060f);
+			g_swayPeriodCalm    = reader.GetFloat("weather", "swayPeriodCalm", 1300.0f);
+			g_swayPeriodRough   = reader.GetFloat("weather", "swayPeriodRough", 700.0f);
+			g_backdropAlpha     = reader.GetFloat("weather", "backdropAlpha", 1.0f);
+			g_rainSlant         = reader.GetInteger("weather", "rainSlant", 0);
+			g_snowSlant         = reader.GetInteger("weather", "snowSlant", 0);
+			// R140: opt-in frame drivers + sandstorm tint (0,0,0 = profile default).
+			g_groundFx   = reader.GetInteger("weather", "groundFx", 0);
+			g_swayBend   = reader.GetInteger("weather", "swayBend", 0);
+			g_sandTintR  = reader.GetInteger("weather", "sandTintR", 175);
+			g_sandTintG  = reader.GetInteger("weather", "sandTintG", 255);
+			g_sandTintB  = reader.GetInteger("weather", "sandTintB", 75);
+			g_dustSeamFlip = reader.GetInteger("weather", "dustSeamFlip", 1);
+			g_frontBackNoTint = reader.GetInteger("weather", "frontBackNoTint", 1);
+			g_hideDesertGlowNight = reader.GetInteger("weather", "hideDesertGlowNight", 1);
+			g_dustParallax = reader.GetInteger("weather", "dustParallax", -12);
+			g_skyParallax  = reader.GetInteger("weather", "skyParallax", -15);
+			g_coverParallax = reader.GetInteger("weather", "coverParallax", 0);
+			g_forceHideNativeSky = reader.GetInteger("weather", "forceHideNativeSky", 1);
+			g_skyRepeatAsSky = reader.GetInteger("weather", "skyRepeatAsSky", 1);
+			// R149
+			g_nativeSkyFields = reader.Get("weather", "nativeSkyFields", "261000000");
+			// R150
+			g_keepNativeSkyFields = reader.Get("weather", "keepNativeSkyFields", "100000000");
+			g_noSkyFields = reader.Get("weather", "noSkyFields", "");
+			// R151
+			g_keepNativeSkyBanks = reader.Get("weather", "keepNativeSkyBanks", "grassySoil");
+			g_cloudMode = reader.GetInteger("weather", "cloudMode", 1);
+			g_swayRope = reader.GetInteger("weather", "swayRope", 1);
+			g_swayLadder = reader.GetInteger("weather", "swayLadder", 0);
+			g_swayTreeMaxW = reader.GetInteger("weather", "swayTreeMaxW", 300);
+			g_swayTreeMaxH = reader.GetInteger("weather", "swayTreeMaxH", 250);
+			g_dawnR = reader.GetInteger("weather", "dawnR", 0xF2);
+			g_dawnG = reader.GetInteger("weather", "dawnG", 0x9E);
+			g_dawnB = reader.GetInteger("weather", "dawnB", 0xB8);
+			g_duskR = reader.GetInteger("weather", "duskR", 0xFF);
+			g_duskG = reader.GetInteger("weather", "duskG", 0x78);
+			g_duskB = reader.GetInteger("weather", "duskB", 0x28);
+			g_goldenStrength = reader.GetFloat("weather", "goldenStrength", 0.92f);
+			g_sandTintScenery = reader.GetInteger("weather", "sandTintScenery", 1);
 			g_assassinNoRush = reader.GetInteger("optional", "assassinNoRush", 0);
+			g_assassinBGateProbe = reader.GetInteger("optional", "assassinBGateProbe", 0);
+			g_assassinDashMode = reader.GetInteger("optional", "assassinDashMode", 0);
+			g_assassinDashMinDist = reader.GetInteger("optional", "assassinDashMinDist", 100);
+			g_assassinDashMaxDist = reader.GetInteger("optional", "assassinDashMaxDist", 220);
+			g_assassinDashRequireWindow = reader.GetInteger("optional", "assassinDashRequireWindow", 1);
+			g_assassinLungeMaxDy = reader.GetInteger("optional", "assassinLungeMaxDy", 200);
+			g_assassinFinisherInPlace = reader.GetInteger("optional", "assassinFinisherInPlace", 1);
+			g_assassinPosProbe = reader.GetInteger("optional", "assassinPosProbe", 0);
+			g_assassinDashProbe = reader.GetInteger("optional", "assassinDashProbe", 0);
+			g_assassinAtkProbe = reader.GetInteger("optional", "assassinAtkProbe", 0);
+			g_assassinSceneProbe = reader.GetInteger("optional", "assassinSceneProbe", 0);
+			g_assassinFinisherRetarget = reader.GetInteger("optional", "assassinFinisherRetarget", 0);
 			// R90: PCOM create-object probe. Must be armed BEFORE the
 			// PcCreateObject hooks further down, because the WZ namespace is
 			// mounted immediately after those hooks go live. Inert by default.
@@ -528,6 +1389,42 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_strengthenSewer = reader.GetBoolean("optional", "StrengthenSewer", false);
 			g_unStopAttack = reader.GetBoolean("optional", "unStopAttack", false);
 			g_unlockSP = reader.GetBoolean("optional", "unlockSP", false);
+			g_snipeFix = reader.GetBoolean("optional", "SnipeFix", false);
+			// R184: split per-skill native patches. All default OFF (exe untouched).
+			g_horseStaggerMs = reader.GetInteger("optional", "HorseStaggerMs", 0);
+			g_horseRushCdMs = reader.GetInteger("optional", "HorseRushCdMs", 0);
+			g_risingDragonCdMs = reader.GetInteger("optional", "RisingDragonCdMs", 0);
+			g_boneChargeSkip = reader.GetBoolean("optional", "BoneChargeSkip", false);
+			g_doubleSwingTerrain = reader.GetBoolean("optional", "DoubleSwingTerrain", false);
+			g_doubleSwingNoLock = reader.GetBoolean("optional", "DoubleSwingNoLock", false);
+			g_standAttackNoLimit = reader.GetBoolean("optional", "StandAttackNoLimit", false);
+			g_noDamageDecay = reader.GetBoolean("optional", "NoDamageDecay", false);
+			g_pierceNoCharge = reader.GetBoolean("optional", "PierceNoCharge", false);
+			// R187: forum 0254 batch, all default OFF.
+			g_instantFinal = reader.GetBoolean("optional", "InstantFinal", false);
+			g_noTargetRush = reader.GetBoolean("optional", "NoTargetRush", false);
+			g_teleportAir = reader.GetBoolean("optional", "TeleportAir", false);
+			g_boomerangAir = reader.GetBoolean("optional", "BoomerangAir", false);
+			g_dropCashItem = reader.GetBoolean("optional", "DropCashItem", false);
+			g_npcFastText = reader.GetBoolean("optional", "NpcFastText", false);
+			// R188: HurricaneFix 键已移除（banFist=1 已覆盖）。
+			g_worldMapCap = reader.GetBoolean("optional", "WorldMapCap", false);
+			g_jumpCastMagic = reader.GetBoolean("optional", "JumpCastMagic", false);
+			g_jumpCastArrow = reader.GetBoolean("optional", "JumpCastArrow", false);
+			// R200: legacy ChainHits key removed. R193 real segment table:
+			g_chainHitCount = reader.GetBoolean("optional", "chainHitCount", false);
+			// R199: per-target hit cap for chain lightning (1..12, default 6).
+			g_chainHitCap = reader.GetInteger("optional", "chainHitCap", 6);
+			if (g_chainHitCap < 1) g_chainHitCap = 1;
+			if (g_chainHitCap > 12) g_chainHitCap = 12;
+			// R199: 5110000 Stun Mastery on mage magic (full effect, no discount).
+			g_magicStunCrit = reader.GetBoolean("optional", "magicStunCrit", false);
+			// R201: stage probe for magicStunCrit (0=off, 1=DebugView [msc]).
+			g_magicStunDiag = reader.GetBoolean("optional", "magicStunDiag", false);
+			// R211/R212: DOT closed-form switches. dotF6NumberHide / dotNumberHide /
+			// dotDiag / dotSkipSelfRender / dotVtblDiag removed at R213 (process probes).
+			g_dotLocalTickNumberHide = reader.GetInteger("optional", "dotLocalTickNumberHide", 0);
+			g_fireDotTint = reader.GetInteger("optional", "fireDotTint", 0);
 			// R41 baseline merge: the config keys that already exist in the
 			// upstream source as hard-coded constants. Defaults equal the old
 			// hard-coded values, so an old config.ini keeps working unchanged.
@@ -546,6 +1443,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			Client::QuickSlotHitY = reader.GetInteger("quickslot", "QuickSlotHitY", 0);
 			// R105: auto flash-jump (double-tap), off by default.
 			g_autoFlashJump = reader.GetBoolean("flashjump", "AutoFlashJump", false);
+			// R184: job gate off by default; skill 0 = probe both; up-jump stays opt-in.
+			g_fjAllowAllJobs = reader.GetBoolean("flashjump", "AllowAllJobs", true);
+			g_fjSkillId = reader.GetInteger("flashjump", "SkillId", 0);
+			// R186: up-jump (↑ held at cast time) via the 0x96C031 cave.
+			g_fjUpJump = reader.GetBoolean("flashjump", "UpJump", false);
+			g_fjUpSpeed = reader.GetInteger("flashjump", "UpJumpSpeed", -450);
+			g_fjKeyProbe = reader.GetBoolean("flashjump", "KeyProbe", false);
 			// R107: second tooltip panel comparing against the equipped item.
 			g_equipCompare = reader.GetBoolean("optional", "equipCompareInInventory", false);
 			BossHP::Enabled = reader.GetBoolean("bosshp", "Enabled", true);
@@ -587,7 +1491,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		Hook_lpfn_NextLevel(true);
 		HookSaveGlobal(true);
 		HookHpMpAlertRecv(true);
+		// R188: 0262 记住密码——hook CUITitle::OnCreate/SetRet（默认关，需上机验证）。
+		if (g_rememberPassword) RememberPassword_Install(true);
 		if (g_damageInject != 0) {
+			// CPI 7B.3 / 7B.4: must be set before Install() arms the caves.
+			CombatDamage::SetMistBoxCheck(g_mistBoxCheck);
+			CombatDamage::SetBossLocalMode(g_bossDmgLocal);
 			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe, g_assassinGuard)) {
 				std::cout << "[combat] damage cave install FAILED" << std::endl;
 			}
@@ -597,7 +1506,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 #if FUSION_TIER >= 42
 		// R42: four gameplay byte patches. Physically compiled out below tier 42
 		// so a staged build cannot write them even if a stale config sets them true.
-		ApplyNativePatches(g_banFist, g_strengthenSewer, g_unStopAttack, g_unlockSP);
+		ApplyNativePatches(g_banFist, g_strengthenSewer, g_unStopAttack, g_unlockSP, g_snipeFix);
+		ApplySplitPatches(); // R184: independent per-skill keys (all default off)
+		ApplyForumBatch();   // R187: forum 0254 batch (8 items, all default off)
 		std::cout << "[fusion] TIER=42 native patches armed" << std::endl;
 #else
 		std::cout << "[fusion] TIER=" << FUSION_TIER
@@ -609,9 +1520,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			<< std::endl;
 #endif
 		HookSelectCharMacFix(true);
-		SetRushProbe(g_assassinRushProbe != 0);
-		SetAssassinDashClamp(g_assassinDashClamp);
-		SetRushNoRush(g_assassinNoRush);
+		// R171: the dash-clamp / route-B / probe line is retired. None of those
+		// caves are armed any more, so ordinary translation dashes are untouched
+		// (the old default assassinDashClamp=1 + assassinDashMax=0 was pulling
+		// them back to the origin). The only assassin switch is the R166
+		// finisher-in-place cave, which also enables the R171 multi-target patch.
+		SetAssassinFinisherInPlace(g_assassinFinisherInPlace);
 		// R99 baseline: the R95~R97 dash probes (multi-row builder cave, packet
 		// site cave, hardware write breakpoints) are gone. R97's Dr/VEH scheme
 		// crashed the client on landing, and R95/R96 proved the builder is not
@@ -625,6 +1539,64 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 
 		std::cout << "Applying resolution " << Client::m_nGameWidth << "x" << Client::m_nGameHeight << std::endl;
 		Client::UpdateResolution();
+		// R137: install AFTER UpdateResolution -- the cave reads back the imm32
+		// at 0x6406FA+2 that resolution rewrites (snow slant follows real fall).
+		// R138d: the full system does NOT compile weatherwind.cpp (excluded to avoid
+		// a duplicate WeatherWind_NextDrift symbol), so there is no double-patch:
+		// the R137 cave is the ONLY wind implementation and must be armed in both
+		// modes. Without it, sandstorm/blizzard/leaves fall straight down.
+		WeatherLog_SetDiag(g_weatherDiag);   // R138b: enable bundle logs before any weather hook fires
+		if (g_weatherFull) {
+			bool ok = WeatherMod::Install(true);
+			std::cout << "[weather] FULL system " << (ok ? "attached" : "attach FAILED") << std::endl;
+		}
+		// Wind cave: independent of weatherFull. Config always configures it;
+		// install only when weatherWind=1 (explicit opt-in, default off).
+		WeatherWind::SetEnabled(g_weatherWind);
+		WeatherWind::SetSpread(g_weatherWindSpread);
+		WeatherWind::SetGust(g_weatherWindGust);
+		WeatherWind::SetCalm(g_weatherWindCalm);
+		WeatherWind::SetProbe(g_weatherWindProbe);
+		WeatherWind::SetSand(g_weatherWindSandMin, g_weatherWindSandMax, g_weatherWindSandSpread);
+		WeatherWind::SetBlizzard(g_weatherWindBlizzMin);
+		WeatherWind::SetSnowSlant(g_weatherWindSnowSlantMin, g_weatherWindSnowSlantMax, g_weatherWindSnowSpread);
+		WeatherWind::SetDriftDir(g_windDriftDir);
+		if (g_weatherWind) {
+			bool wxOk = WeatherWind::Install();
+			std::cout << "[weather] wind cave " << (wxOk ? "armed" : "FAILED") << std::endl;
+		} else {
+			std::cout << "[weather] wind disabled (weather.weatherWind=0)" << std::endl;
+		}
+		// R138d/R140: sway tuning, rain slant, opt-in frame drivers and sandstorm tint
+		// are applied through the full system (all live in weather.cpp/h).
+		if (g_weatherFull) {
+			WeatherMod::SetSwayTuning(g_swayLeanMax, g_swayPeriodCalm, g_swayPeriodRough);
+			WeatherMod::SetRainSlant(g_rainSlant, g_snowSlant);
+			Weather_SetFrameDrivers(g_groundFx != 0, g_swayBend != 0);
+			Weather_SetSandstormTint(g_sandTintR, g_sandTintG, g_sandTintB);
+			Weather_SetBackdropAlpha(g_backdropAlpha);
+			Weather_SetFrontBackNoTint(g_frontBackNoTint);
+			Weather_SetHideDesertGlowNight(g_hideDesertGlowNight);
+			WeatherMod::SetDustSeamFlip(g_dustSeamFlip);
+			WeatherMod::SetBackdropParallax(g_dustParallax, g_skyParallax);
+			WeatherMod::SetCoverParallax(g_coverParallax);
+			WeatherMod::SetForceHideNativeSky(g_forceHideNativeSky);
+			WeatherMod::SetSkyRepeatAsSky(g_skyRepeatAsSky);
+			WeatherMod::SetNativeSkyFields(g_nativeSkyFields.c_str());
+			WeatherMod::SetKeepNativeSkyFields(g_keepNativeSkyFields.c_str());
+			WeatherMod::SetNoSkyFields(g_noSkyFields.c_str());
+			// R151
+			WeatherMod::SetKeepNativeSkyBanks(g_keepNativeSkyBanks.c_str());
+			WeatherMod::SetCloudMode(g_cloudMode);
+			WeatherMod::SetSwayClimb(g_swayRope, g_swayLadder);
+			WeatherMod::SetSwayTreeLimits(g_swayTreeMaxW, g_swayTreeMaxH);
+			WeatherMod::SetGoldenTint(g_dawnR, g_dawnG, g_dawnB,
+			                          g_duskR, g_duskG, g_duskB, g_goldenStrength);
+			WeatherMod::SetSandTintScenery(g_sandTintScenery);
+			std::cout << "[weather] frame drivers groundFx=" << g_groundFx
+			          << " swayBend=" << g_swayBend
+			          << " sandTint=" << g_sandTintR << "," << g_sandTintG << "," << g_sandTintB << std::endl;
+		}
 		Client::FixMouseWheel();
 		Client::Chinese();
 #if FUSION_TIER >= 41

@@ -1,0 +1,64 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (167e0a65).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzResMan.tli
+//
+// Wrapper implementations for Win32 type library IWzResMan.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzResMan wrapper method implementations
+//
+
+inline IUnknownPtr IWzResMan::GetrootNameSpace ( ) {
+    IUnknown * _result = 0;
+    HRESULT _hr = get_rootNameSpace(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IUnknownPtr(_result, false);
+}
+
+inline void IWzResMan::PutrootNameSpace ( IUnknown * ppVal ) {
+    HRESULT _hr = put_rootNameSpace(ppVal);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline HRESULT IWzResMan::SetResManParam ( enum RESMAN_PARAM nParam, int nRetainTime, int nNameSpaceCacheTime ) {
+    HRESULT _hr = raw_SetResManParam(nParam, nRetainTime, nNameSpaceCacheTime);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline IUnknownPtr IWzResMan::CreateObject ( _bstr_t sUOL ) {
+    IUnknown * _result = 0;
+    HRESULT _hr = raw_CreateObject(sUOL, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IUnknownPtr(_result, false);
+}
+
+inline _variant_t IWzResMan::GetObjectA ( _bstr_t sUOL, const _variant_t & vParam, const _variant_t & vAux ) {
+    VARIANT _result;
+    VariantInit(&_result);
+    HRESULT _hr = raw_GetObjectA(sUOL, vParam, vAux, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _variant_t(_result, false);
+}
+
+inline IUnknownPtr IWzResMan::SerializeObject ( struct IWzArchive * pArchive, const _variant_t & vDispObject ) {
+    IUnknown * _result = 0;
+    HRESULT _hr = raw_SerializeObject(pArchive, vDispObject, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IUnknownPtr(_result, false);
+}
+
+inline HRESULT IWzResMan::FlushCachedObjects ( int nUsedBefore ) {
+    HRESULT _hr = raw_FlushCachedObjects(nUsedBefore);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzResMan::OverrideObject ( _bstr_t sOrgUOL, _bstr_t sNewUOL ) {
+    HRESULT _hr = raw_OverrideObject(sOrgUOL, sNewUOL);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}

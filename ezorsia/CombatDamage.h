@@ -94,4 +94,19 @@ bool Install(bool enableProbe = true, int probeBudget = 40, int siteMask = 1,
              int assassinPreBypass = 0, int assassinBonus = 0,
              int skillBufProbe = 0, int assassinGuard = 0);
 
+// CPI 7B.3 / 7B.4 (R217 22:19). Call BEFORE Install(); both default to the
+// byte-for-byte baseline so an untouched config.ini changes nothing.
+//
+//   SetMistBoxCheck(1): poison-mist bonus now requires the hit mob to stand
+//     inside that mist's box. Mob pointer comes from the entry caves
+//     ([ebp+0x18] - 0x1A0) and the box from SPAWN_MIST +0x20..0x2F. An unknown
+//     mob / unfilled box withholds the bonus (never adds it blindly).
+//
+//   SetBossLocalMode(mode): 0 off / 1 = x(1+boss%/100) (== broadcast value)
+//     / 2 = x(1+boss%/100)x(1+growth%/100) (== the HP the mob actually loses).
+//     Boss identity = decoded CMobTemplate id vs kBossMobIds (server WZ
+//     info/boss=1, 861 ids) -> no spawn-packet tail required.
+void SetMistBoxCheck(int on);
+void SetBossLocalMode(int mode);
+
 } // namespace CombatDamage

@@ -1,0 +1,86 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (41782b40).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSeekableArchive.tlh
+//
+// C++ source equivalent of Win32 type library IWzSeekableArchive.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("35c1f133-7f61-496e-878f-9a1758afa9ea"))
+/* interface */ IWzSeekableArchive;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzSeekableArchive, __uuidof(IWzSeekableArchive));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("35c1f133-7f61-496e-878f-9a1758afa9ea"))
+IWzSeekableArchive : IWzArchive
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(put=Putposition))
+    unsigned int position;
+    __declspec(property(get=Getlength,put=Putlength))
+    unsigned int length;
+    __declspec(property(get=Getaddress))
+    _variant_t address;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    void Putposition (
+        unsigned int _arg1 );
+    unsigned int Getlength ( );
+    void Putlength (
+        unsigned int puLength );
+    _variant_t Getaddress ( );
+    HRESULT Rewind ( );
+    IWzSeekableArchivePtr ReadLock (
+        _bstr_t sRelUOL,
+        unsigned int uSize );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall put_position (
+        /*[in]*/ unsigned int _arg1 ) = 0;
+      virtual HRESULT __stdcall get_length (
+        /*[out,retval]*/ unsigned int * puLength ) = 0;
+      virtual HRESULT __stdcall put_length (
+        /*[in]*/ unsigned int puLength ) = 0;
+      virtual HRESULT __stdcall get_address (
+        /*[out,retval]*/ VARIANT * pv ) = 0;
+      virtual HRESULT __stdcall raw_Rewind ( ) = 0;
+      virtual HRESULT __stdcall raw_ReadLock (
+        /*[in]*/ BSTR sRelUOL,
+        /*[in]*/ unsigned int uSize,
+        /*[out,retval]*/ struct IWzSeekableArchive * * ppArchive ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSeekableArchive.tli"
+
+#pragma pack(pop)

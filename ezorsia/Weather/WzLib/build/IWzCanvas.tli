@@ -1,0 +1,372 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (6049a795).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzCanvas.tli
+//
+// Wrapper implementations for Win32 type library IWzCanvas.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzRawCanvas wrapper method implementations
+//
+
+inline enum CANVAS_PIXFORMAT IWzRawCanvas::GetpixelFormat ( ) {
+    enum CANVAS_PIXFORMAT _result;
+    HRESULT _hr = get_pixelFormat(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzRawCanvas::GetmagLevel ( ) {
+    int _result = 0;
+    HRESULT _hr = get_magLevel(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzRawCanvas::Getwidth ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_width(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzRawCanvas::Getheight ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_height(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline _variant_t IWzRawCanvas::_LockAddress ( int * pnPitch ) {
+    VARIANT _result;
+    VariantInit(&_result);
+    HRESULT _hr = raw__LockAddress(pnPitch, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _variant_t(_result, false);
+}
+
+inline HRESULT IWzRawCanvas::_UnlockAddress ( struct tagRECT * prc ) {
+    HRESULT _hr = raw__UnlockAddress(prc);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzRawCanvas::SetTexture ( unsigned int * pTexture ) {
+    HRESULT _hr = raw_SetTexture(pTexture);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline struct tagRECT IWzRawCanvas::GetTextureSize ( ) {
+    struct tagRECT _result;
+    HRESULT _hr = raw_GetTextureSize(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+//
+// interface IWzCanvas wrapper method implementations
+//
+
+inline enum CANVAS_DITHERTYPE IWzCanvas::GetdefaultDither ( ) {
+    enum CANVAS_DITHERTYPE _result;
+    HRESULT _hr = get_defaultDither(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::PutdefaultDither ( enum CANVAS_DITHERTYPE pnDefaultDither ) {
+    HRESULT _hr = put_defaultDither(pnDefaultDither);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline enum CANVAS_LEVELMAP IWzCanvas::GetdefaultLevelMap ( ) {
+    enum CANVAS_LEVELMAP _result;
+    HRESULT _hr = get_defaultLevelMap(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::PutdefaultLevelMap ( enum CANVAS_LEVELMAP pnDefaultLevelMap ) {
+    HRESULT _hr = put_defaultLevelMap(pnDefaultLevelMap);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline IWzRawCanvasAllocatorPtr IWzCanvas::GetdefaultAllocator ( ) {
+    struct IWzRawCanvasAllocator * _result = 0;
+    HRESULT _hr = get_defaultAllocator(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzRawCanvasAllocatorPtr(_result, false);
+}
+
+inline void IWzCanvas::PutdefaultAllocator ( struct IWzRawCanvasAllocator * ppAllocator ) {
+    HRESULT _hr = put_defaultAllocator(ppAllocator);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline HRESULT IWzCanvas::Create ( unsigned int uWidth, unsigned int uHeight, const _variant_t & vMagLevel, const _variant_t & vPixFormat ) {
+    HRESULT _hr = raw_Create(uWidth, uHeight, vMagLevel, vPixFormat);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzCanvas::AddRawCanvas ( int x, int y, struct IWzRawCanvas * pRawCanvas ) {
+    HRESULT _hr = raw_AddRawCanvas(x, y, pRawCanvas);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline IWzRawCanvasPtr IWzCanvas::GetrawCanvas ( int x, int y ) {
+    struct IWzRawCanvas * _result = 0;
+    HRESULT _hr = get_rawCanvas(x, y, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzRawCanvasPtr(_result, false);
+}
+
+inline unsigned int IWzCanvas::GettileWidth ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_tileWidth(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzCanvas::GettileHeight ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_tileHeight(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzCanvas::Getwidth ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_width(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::Putwidth ( unsigned int puWidth ) {
+    HRESULT _hr = put_width(puWidth);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline unsigned int IWzCanvas::Getheight ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_height(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::Putheight ( unsigned int puHeight ) {
+    HRESULT _hr = put_height(puHeight);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline enum CANVAS_PIXFORMAT IWzCanvas::GetpixelFormat ( ) {
+    enum CANVAS_PIXFORMAT _result;
+    HRESULT _hr = get_pixelFormat(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::PutpixelFormat ( enum CANVAS_PIXFORMAT pnFormat ) {
+    HRESULT _hr = put_pixelFormat(pnFormat);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline int IWzCanvas::GetmagLevel ( ) {
+    int _result = 0;
+    HRESULT _hr = get_magLevel(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::PutmagLevel ( int pnMagLevel ) {
+    HRESULT _hr = put_magLevel(pnMagLevel);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline HRESULT IWzCanvas::GetSnapshotU ( unsigned int * puWidth, unsigned int * puHeight, unsigned int * puTileWidth, unsigned int * puTileHeight, enum CANVAS_PIXFORMAT * pFormat, int * pnMagLevel ) {
+    HRESULT _hr = raw_GetSnapshotU(puWidth, puHeight, puTileWidth, puTileHeight, pFormat, pnMagLevel);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzCanvas::GetSnapshot ( int * pnWidth, int * pnHeight, int * pnTileWidth, int * pnTileHeight, enum CANVAS_PIXFORMAT * pFormat, int * pnMagLevel ) {
+    HRESULT _hr = raw_GetSnapshot(pnWidth, pnHeight, pnTileWidth, pnTileHeight, pFormat, pnMagLevel);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline IWzPropertyPtr IWzCanvas::Getproperty ( ) {
+    struct IWzProperty * _result = 0;
+    HRESULT _hr = get_property(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzPropertyPtr(_result, false);
+}
+
+inline int IWzCanvas::Getcx ( ) {
+    int _result = 0;
+    HRESULT _hr = get_cx(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::Putcx ( int pnX ) {
+    HRESULT _hr = put_cx(pnX);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline int IWzCanvas::Getcy ( ) {
+    int _result = 0;
+    HRESULT _hr = get_cy(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzCanvas::Putcy ( int pnY ) {
+    HRESULT _hr = put_cy(pnY);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline _variant_t IWzCanvas::SetClipRect ( int nLeft, int nTop, int nWidth, int nHeight, const _variant_t & bTemp ) {
+    VARIANT _result;
+    VariantInit(&_result);
+    HRESULT _hr = raw_SetClipRect(nLeft, nTop, nWidth, nHeight, bTemp, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _variant_t(_result, false);
+}
+
+inline HRESULT IWzCanvas::Copy ( int nDstLeft, int nDstTop, struct IWzCanvas * pSource, const _variant_t & nAlpha ) {
+    HRESULT _hr = raw_Copy(nDstLeft, nDstTop, pSource, nAlpha);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzCanvas::CopyEx ( int nDstLeft, int nDstTop, struct IWzCanvas * pSource, enum CANVAS_ALPHATYPE nAlpha, int nWidth, int nHeight, int nSrcLeft, int nSrcTop, int nSrcWidth, int nSrcHeight, const _variant_t & pAdjust ) {
+    HRESULT _hr = raw_CopyEx(nDstLeft, nDstTop, pSource, nAlpha, nWidth, nHeight, nSrcLeft, nSrcTop, nSrcWidth, nSrcHeight, pAdjust);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline unsigned int IWzCanvas::Getpixel ( int nX, int nY ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_pixel(nX, nY, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline HRESULT IWzCanvas::DrawRectangle ( int nLeft, int nTop, unsigned int uWidth, unsigned int uHeight, unsigned int uColor ) {
+    HRESULT _hr = raw_DrawRectangle(nLeft, nTop, uWidth, uHeight, uColor);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzCanvas::DrawLine ( int x1, int y1, int x2, int y2, unsigned int uColor, const _variant_t & nWidth ) {
+    HRESULT _hr = raw_DrawLine(x1, y1, x2, y2, uColor, nWidth);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzCanvas::DrawPolygon ( ) {
+    HRESULT _hr = raw_DrawPolygon();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline unsigned int IWzCanvas::DrawTextA ( int nLeft, int nTop, _bstr_t sText, struct IWzFont * pFont, const _variant_t & vAlpha, const _variant_t & vTabOrg ) {
+    unsigned int _result = 0;
+    HRESULT _hr = raw_DrawTextA(nLeft, nTop, sText, pFont, vAlpha, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+//
+// interface IWzRawCanvasAllocator wrapper method implementations
+//
+
+inline HRESULT IWzRawCanvasAllocator::AllocCanvas ( struct IWzCanvas * pCanvas, enum CANVAS_PIXFORMAT nPixFormat, int nMagLevel ) {
+    HRESULT _hr = raw_AllocCanvas(pCanvas, nPixFormat, nMagLevel);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzRawCanvasAllocator::ConvertIfNotAvailable ( struct IWzCanvas * pCanvas, int * pnNewPixFormat ) {
+    HRESULT _hr = raw_ConvertIfNotAvailable(pCanvas, pnNewPixFormat);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+//
+// interface IWzFont wrapper method implementations
+//
+
+inline HRESULT IWzFont::Create ( _bstr_t sName, unsigned int uHeight, unsigned int uColor, const _variant_t & sStyle ) {
+    HRESULT _hr = raw_Create(sName, uHeight, uColor, sStyle);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline int IWzFont::Getcolor ( ) {
+    int _result = 0;
+    HRESULT _hr = get_color(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::Getheight ( ) {
+    int _result = 0;
+    HRESULT _hr = get_height(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::GetfullHeight ( ) {
+    int _result = 0;
+    HRESULT _hr = get_fullHeight(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzFont::CalcTextWidth ( _bstr_t sText, const _variant_t & vTabOrg ) {
+    unsigned int _result = 0;
+    HRESULT _hr = raw_CalcTextWidth(sText, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::CalcLongestText ( _bstr_t sText, int nWidth, const _variant_t & vTabOrg ) {
+    int _result = 0;
+    HRESULT _hr = raw_CalcLongestText(sText, nWidth, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::CalcLongestTextForGlobal ( _bstr_t sText, int nWidth, const _variant_t & vTabOrg ) {
+    int _result = 0;
+    HRESULT _hr = raw_CalcLongestTextForGlobal(sText, nWidth, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::CalcLongestTextForGlobalEx ( _bstr_t sText, int nWidth, int * pnPosAdj, const _variant_t & vTabOrg ) {
+    int _result = 0;
+    HRESULT _hr = raw_CalcLongestTextForGlobalEx(sText, nWidth, pnPosAdj, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzFont::CalcLineCountForGlobal ( _bstr_t sText, int nWidth, const _variant_t & vTabOrg ) {
+    int _result = 0;
+    HRESULT _hr = raw_CalcLineCountForGlobal(sText, nWidth, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzFont::DrawTextA ( int nLeft, int nTop, _bstr_t sText, struct IWzCanvas * pCanvas, const _variant_t & vAlpha, const _variant_t & vTabOrg ) {
+    unsigned int _result = 0;
+    HRESULT _hr = raw_DrawTextA(nLeft, nTop, sText, pCanvas, vAlpha, vTabOrg, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}

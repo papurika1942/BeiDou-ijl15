@@ -1,0 +1,63 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (6cce1192).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzUOL.tli
+//
+// Wrapper implementations for Win32 type library IWzUOL.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzUOL wrapper method implementations
+//
+
+inline HRESULT IWzUOL::Init ( _bstr_t sUOL, const _variant_t & vCurrentDirectory ) {
+    HRESULT _hr = raw_Init(sUOL, vCurrentDirectory);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline _bstr_t IWzUOL::GetUOL ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_UOL(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline void IWzUOL::PutUOL ( _bstr_t pVal ) {
+    HRESULT _hr = put_UOL(pVal);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline _bstr_t IWzUOL::GetfilePath ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_filePath(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline _bstr_t IWzUOL::GetclassName ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_className(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline _bstr_t IWzUOL::GetlocalUOL ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_localUOL(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline _bstr_t IWzUOL::GetcurrentDirectory ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_currentDirectory(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline void IWzUOL::PutcurrentDirectory ( _bstr_t pVal ) {
+    HRESULT _hr = put_currentDirectory(pVal);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}

@@ -42,6 +42,11 @@ extern volatile unsigned char g_shadowActive;   // 1 while SHADOWPARTNER is on
 extern volatile int g_combat[6];                // critRate, critDmg, finalDmg, bossDmg, ignoreDef, growthPercent
 extern volatile unsigned long g_trace[6];       // diagnostic counters, see CombatHooks.cpp
 
+// Per-hit context cached at post-prologue entry caves (CombatDamage.cpp).
+// 0 = no mob / no valid skill, which disables the P2M multipliers.
+extern volatile int g_curMobLevel;              // [mob+0], cached at 0x78DF90 / 0x791620
+extern volatile int g_curSkillId;               // C1 caller frame, cached at 0x791617
+
 // Orb count, parsed from the plain GIVE_BUFF(0x20) packet (see R14).
 // g_comboOrbs is what the finisher formula must use: server-side
 // numFinisherOrbs = comboBuff - 1 (CloseRangeDamageHandler:91).
@@ -50,5 +55,34 @@ extern volatile int g_comboOrbs;                // max(0, g_comboBuff - 1)
 
 // Called once per inbound packet from the existing ProcessPacket_Hook.
 void DispatchRecvPacket(CInPacket* packet);
+
+// Poison-mist cache: one row per SPAWN_MIST object owned by the local player.
+// Written by the 0x431B53 cave (post-prologue mist fill), consumed by the P2M
+// damage wrapper. Fields mirror the SPAWN_MIST packet / client mist object:
+//   +0 objId, +4 type, +8 ownerId(cid), +0xC sourceSkillId, +0x10 level(byte),
+//   +0x20..0x2F box(x1,y1,x2,y2). Bounded table, cleared on field dispose.
+struct MistEntry {
+    unsigned int objId, type, ownerId, sourceSkillId;
+    unsigned char level;
+    int x1, y1, x2, y2;
+};
+#define MAX_MIST 16
+extern volatile MistEntry g_mists[MAX_MIST];
+extern volatile int       g_mistCount;
+namespace MistCache {
+void Forget(unsigned int objId);   // REMOVE_MIST(0x112)
+void Clear();
+}
+
+// Scheme S BOSS identity table: oid -> isBoss, learned from the reserved int
+// at the tail of SPAWN_MONSTER(0xEC)/SPAWN_MONSTER_CONTROL(0xEE). The server
+// writes life.isBoss() there (packet length unchanged, old clients ignore it).
+// Cleared on KILL_MONSTER and on field dispose (used by BossHP).
+namespace BossIdentity {
+void Remember(unsigned int oid, unsigned int templateId, bool isBoss);
+void Forget(unsigned int oid);
+bool IsBoss(unsigned int oid);
+void Clear();
+}
 
 } // namespace CombatHooks

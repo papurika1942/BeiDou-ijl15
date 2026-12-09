@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "CombatHooks.h"
+#include "WeatherWind.h"
+#include "Weather/WeatherMod.h"
 #include <cstring>
 
 // CombatHooks.cpp - recv-packet dispatch for combat revamp (first drop).
@@ -25,7 +27,80 @@ volatile int g_combat[6] = { 0, 0, 0, 0, 0, 0 };
 volatile unsigned long g_trace[6] = { 0, 0, 0, 0, 0, 0 };
 volatile int g_comboBuff = 0;
 volatile int g_comboOrbs = 0;
+
+volatile MistEntry g_mists[MAX_MIST];
+volatile int g_mistCount = 0;
+
+namespace MistCache {
+void Forget(unsigned int objId) {
+    for (int i = 0; i < g_mistCount; ++i) {
+        if (g_mists[i].objId == objId) {
+            const int last = --g_mistCount;
+            if (i != last) {
+                // volatile struct has no whole-object assignment; copy fields.
+                g_mists[i].objId = g_mists[last].objId;
+                g_mists[i].type = g_mists[last].type;
+                g_mists[i].ownerId = g_mists[last].ownerId;
+                g_mists[i].sourceSkillId = g_mists[last].sourceSkillId;
+                g_mists[i].level = g_mists[last].level;
+                g_mists[i].x1 = g_mists[last].x1;
+                g_mists[i].y1 = g_mists[last].y1;
+                g_mists[i].x2 = g_mists[last].x2;
+                g_mists[i].y2 = g_mists[last].y2;
+            }
+            return;
+        }
+    }
 }
+void Clear() { g_mistCount = 0; }
+}
+}
+
+// Scheme S BOSS identity: a small bounded oid->isBoss table. Spawn packets
+// arrive at low frequency, so a linear array is enough and avoids any heap /
+// CRT dependency inside the packet hook. Table is cleared at login-server
+// boundaries (ResetSession) and at field dispose (BossHP hook).
+// NOTE: declared inside namespace CombatHooks in CombatHooks.h; keep the
+// definition in the same namespace or the linker sees a different symbol.
+namespace CombatHooks {
+namespace BossIdentity {
+struct Entry { unsigned int oid; unsigned int templateId; bool isBoss; };
+constexpr int kMaxBoss = 128;
+static Entry s_table[kMaxBoss];
+static int s_count = 0;
+
+void Clear() { s_count = 0; }
+void Forget(unsigned int oid) {
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) {
+            s_table[i] = s_table[--s_count];
+            return;
+        }
+    }
+}
+void Remember(unsigned int oid, unsigned int templateId, bool isBoss) {
+    if (oid == 0) return;
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) {
+            s_table[i].templateId = templateId;
+            s_table[i].isBoss = isBoss;
+            return;
+        }
+    }
+    if (s_count >= kMaxBoss) Forget(s_table[0].oid);  // drop oldest slot
+    s_table[s_count].oid = oid;
+    s_table[s_count].templateId = templateId;
+    s_table[s_count].isBoss = isBoss;
+    ++s_count;
+}
+bool IsBoss(unsigned int oid) {
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) return s_table[i].isBoss;
+    }
+    return false;
+}
+} // namespace BossIdentity
+} // namespace CombatHooks
 
 namespace {
 
@@ -45,6 +120,16 @@ constexpr unsigned short kOpCharList     = 0x000B;
 constexpr unsigned short kOpGiveBuff     = 0x0020;
 constexpr unsigned short kOpCancelBuff   = 0x0021;
 constexpr unsigned short kOpCombatStats  = 0x373E;
+// Scheme S: spawn packets carry the reserved tail int = life.isBoss().
+constexpr unsigned short kOpSpawnMonster       = 0x00EC;  // SPAWN_MONSTER
+constexpr unsigned short kOpSpawnMonsterCtrl   = 0x00EE;  // SPAWN_MONSTER_CONTROL
+constexpr unsigned short kOpKillMonster        = 0x00ED;  // KILL_MONSTER
+constexpr unsigned short kOpRemoveMist         = 0x0112;  // REMOVE_MIST
+// LP_WeatherSync (0x373D): payload from data[6], field order per
+// WeatherPackets.java: minute(2) msPerMin(4) sky(1) flags(1) elapsedSec(4)
+// tint(3) rainbow(2) palette(1) elapsedMs(4) [skyToken(4) optional].
+// sky @ data[12], skyToken @ data[28] when len >= 32.
+constexpr unsigned short kOpWeatherSync  = 0x373D;
 
 // BuffStat.SHADOWPARTNER = 0x400000000000000 with isFirst() == false,
 // so it lives in the SECOND 8-byte mask of GIVE_BUFF / CANCEL_BUFF.
@@ -279,6 +364,26 @@ void CombatHooks::DispatchRecvPacket(CInPacket* packet) {
         memcpy(&opcode, data + 4, sizeof(opcode));
         MaybeDiag(opcode, packet, data, len);
         switch (opcode) {
+        case kOpWeatherSync:
+            // R137: feed the standalone wind module with world sky/token.
+            // data[0..3] header, data[4..5] opcode, payload at data[6].
+            // sky is byte 6 of the payload -> data[12]; token is the last
+            // optional int -> data[28] (only when len >= 32).
+            if (len >= 14) {
+                const unsigned char sky = data[12];
+                unsigned int token = 0;
+                bool hasToken = false;
+                if (len >= 32) {
+                    memcpy(&token, data + 28, sizeof(token));
+                    hasToken = true;
+                }
+                WeatherWind::OnWorldState(sky, token, hasToken);
+                // R138: feed the full weather system too (it parses the same
+                // payload from raw bytes into Weather::SetWorldState). When
+                // weatherFull is off this is inert: nothing consumes the state.
+                WeatherMod::OnWorldState(data, len);
+            }
+            break;
         case kOpCombatStats:
             // HandleCombatStats already REJECTs anything but len 31 / 34.
             HandleCombatStats(data, len);
@@ -308,10 +413,50 @@ void CombatHooks::DispatchRecvPacket(CInPacket* packet) {
                 SetCombo(0, "CANCEL_BUFF 0x21");
             }
             break;
+        case kOpSpawnMonster:
+        case kOpSpawnMonsterCtrl: {
+            // Scheme S: reserved tail int = life.isBoss() on the server.
+            // Layout (payload starts data[6], packet length is u16 incl. header):
+            //   0xEC SPAWN_MONSTER:       oid @ data[6..9]   (no controller byte)
+            //   0xEE SPAWN_MONSTER_CONTROL: byte @ data[6], oid @ data[7..10]
+            // bossFlag is always the last 4 bytes, independent of the
+            // variable-length encodeTemporary block in between.
+            if (len >= 14) {
+                const int oidOff = (opcode == kOpSpawnMonsterCtrl) ? 7 : 6;
+                unsigned int oid = 0, bossFlag = 0;
+                memcpy(&oid, data + oidOff, sizeof(oid));
+                memcpy(&bossFlag, data + len - 4, sizeof(bossFlag));
+                CombatHooks::BossIdentity::Remember(oid, 0, bossFlag != 0);
+                // Scheme S verifier: the tail int is visible in DebugView, so
+                // the spawn tail no longer needs a CE breakpoint (0x4965F1 is
+                // already owned by the ProcessPacket detour and never hits).
+                char diag[128];
+                wsprintfA(diag, "[spawn] op=%04X len=%lu oid=%u boss=%u\r\n",
+                          static_cast<unsigned>(opcode), len, oid, bossFlag);
+                OutputDebugStringA(diag);
+            }
+            break;
+        }
+        case kOpKillMonster:
+            if (len >= 10) {
+                unsigned int oid = 0;
+                memcpy(&oid, data + 6, sizeof(oid));
+                CombatHooks::BossIdentity::Forget(oid);
+            }
+            break;
+        case kOpRemoveMist:
+            if (len >= 10) {
+                unsigned int objId = 0;
+                memcpy(&objId, data + 6, sizeof(objId));  // payload[0] = objId
+                CombatHooks::MistCache::Forget(objId);
+            }
+            break;
         case kOpLoginStatus:
         case kOpServerList:
         case kOpCharList:
             ResetSession("login-server boundary");
+            CombatHooks::BossIdentity::Clear();
+            CombatHooks::MistCache::Clear();
             break;
         default:
             break;
