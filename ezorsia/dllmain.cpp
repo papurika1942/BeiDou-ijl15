@@ -152,6 +152,10 @@ static int g_mistBoxCheck = 0;
 // Boss identity is decoded from CMobTemplate (id triple at +0xC) and matched
 // against kBossMobIds (server WZ info/boss=1, 861 ids) -> no packet change.
 static int g_bossDmgLocal = 0;
+// [optional] debuffPctClient (12-14 B1): 1 = apply per-mob defense-buff pct
+// (1+pct/10000) on the local damage prediction. Must match server
+// debuff_pct_client_applied=true; default 0 keeps the old behaviour.
+static int g_debuffPctClient = 0;
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
@@ -1300,6 +1304,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_skillBufProbe = reader.GetInteger("optional", "skillBufProbe", 0);
 			g_mistBoxCheck = reader.GetInteger("optional", "mistBoxCheck", 0);
 			g_bossDmgLocal = reader.GetInteger("optional", "bossDmgLocal", 0);
+			g_debuffPctClient = reader.GetInteger("optional", "debuffPctClient", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
@@ -1497,6 +1502,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			// CPI 7B.3 / 7B.4: must be set before Install() arms the caves.
 			CombatDamage::SetMistBoxCheck(g_mistBoxCheck);
 			CombatDamage::SetBossLocalMode(g_bossDmgLocal);
+			CombatDamage::SetDebuffPctClient(g_debuffPctClient);
 			if (!CombatDamage::Install(g_damageInject >= 2, g_damageProbe, g_damageSites, g_damageCrit, g_shadowMelee, g_mesoFinal, g_shadowBcast, g_mesoAttack, g_assassinNative, g_mesoAttackCd, g_critFix, g_assassinCharge, g_assassinChargeProbe, g_assassinPreProbe, g_assassinPreBypass, g_assassinBonus, g_skillBufProbe, g_assassinGuard)) {
 				std::cout << "[combat] damage cave install FAILED" << std::endl;
 			}

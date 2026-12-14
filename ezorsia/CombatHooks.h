@@ -85,4 +85,17 @@ bool IsBoss(unsigned int oid);
 void Clear();
 }
 
+// 12-14 B1: per-monster defense-buff pct table (oid -> pct in 1/10000 units,
+// e.g. 1800 = 18%). Learned from APPLY_MONSTER_STATUS(0xF2) WDEF tail short
+// when the server runs debuff_pct_client_applied=true; consumed by the P2M
+// damage wrapper, which decodes the current mob's oid from g_curMob.
+// Cleared when CANCEL_MONSTER_STATUS(0xF3) drops WDEF, on KILL_MONSTER(0xED),
+// and at login-server boundaries. Bounded, no heap (runs in the packet hook).
+namespace DebuffPct {
+void Remember(unsigned int oid, unsigned int pct);   // pct = pct*10000
+void Forget(unsigned int oid);
+unsigned int Get(unsigned int oid);                 // 0 = no debuff
+void Clear();
+}
+
 } // namespace CombatHooks

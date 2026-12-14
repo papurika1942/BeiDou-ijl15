@@ -49,6 +49,7 @@ volatile long g_probePrinted = 0;
 volatile long g_bossLocalLogHits = 0;   // R? BOSS-local probe budget (max 20 lines/session)
 volatile long g_mistDiagHits = 0;       // R221 mist-bonus diagnostic budget (max 20 lines/session)
 volatile long g_idefDiagHits = 0;       // R222 idef diagnostic budget (max 20 lines/session)
+volatile long g_debuffPctHits = 0;      // 12-14 B1 debuff-pct diagnostic budget
 int g_probeEnabled = 0;
 long g_probeBudget = 40;
 // damageProbe < 0 means "print every row, including no-op rows", which is the
@@ -210,6 +211,12 @@ static int g_mistBoxCheck = 0;
 // kBossMobIds (server WZ info/boss=1, 861 ids) -- no packet change needed.
 static int g_bossLocalMode = 0;
 
+// 12-14 B1: when 1, the P2M wrapper applies the per-mob defense-buff pct
+// cached from APPLY_MONSTER_STATUS (server runs debuff_pct_client_applied=true
+// and has stopped its own multiplier). Must be enabled in lockstep with the
+// server switch; default 0 keeps old behaviour byte-for-byte.
+static int g_debuffPctClient = 0;
+
 static inline unsigned int MistLocalCid() {
     const unsigned char* pl = reinterpret_cast<const unsigned char*>(g_pLiveUserLocal);
     if (!pl) return 0;
@@ -280,6 +287,26 @@ static unsigned int MobTemplateId(unsigned int mob) {
 
 static bool CurMobIsBoss(void) {
     return IsBossMobId(MobTemplateId(g_curMob));
+}
+
+// 12-14 B1: decode the current mob's oid with the same 8-byte fusion used by
+// CMob+0x17C/+0x180 (0x4E8152): oid = ROL([mob+0x180],5) ^ [mob+0x17C],
+// check ROR([mob+0x17C]^0xBAADF00D,5)+[mob+0x180] == [mob+0x184].
+// Returns 0 when the pair is untrusted -> no pct applied (fail safe).
+static unsigned int MobOid(unsigned int mob) {
+    if (!mob) return 0;
+    unsigned int src, raw, chk;
+    __try {
+        src = *reinterpret_cast<const unsigned int*>(mob + 0x17C);
+        raw = *reinterpret_cast<const unsigned int*>(mob + 0x180);
+        chk = *reinterpret_cast<const unsigned int*>(mob + 0x184);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    const unsigned int x = src ^ 0xBAADF00Du;
+    const unsigned int ror = (x >> 5) | (x << 27);
+    if ((ror + raw) != chk) return 0;
+    return Rotl5(raw) ^ src;
 }
 
 // True when the cached mob's world position lands inside any cached own-mist
@@ -431,6 +458,29 @@ extern "C" void CombatApplyDamageModifiersP2M(double* dmg) {
     }
     if (idef > 0 && lv > 0) {
         *dmg *= 1.0 + (double)idef * (double)lv / 21000.0;  // 21000 = 210*100
+    }
+
+    // 12-14 B1: per-monster defense-buff multiplier. The server stopped its
+    // own applyDefenseDebuffFactor when debuff_pct_client_applied=true and
+    // sends pct*10000 in the WDEF tail short; we cached it by oid in the recv
+    // hook. Decode the current mob's oid and apply 1+pct/10000 so the local
+    // prediction, the reported damage and the HP loss all agree. No oid / no
+    // pct / switch off = strict no-op.
+    if (g_debuffPctClient != 0 && g_curMob != 0) {
+        const unsigned int oid = MobOid(g_curMob);
+        const unsigned int pct = oid ? CombatHooks::DebuffPct::Get(oid) : 0;
+        if (pct > 0 && pct <= 10000) {
+            *dmg *= 1.0 + static_cast<double>(pct) / 10000.0;
+            if (g_probeEnabled != 0) {
+                const long n = InterlockedIncrement(&g_debuffPctHits);
+                if (n <= 20) {
+                    char line[128];
+                    wsprintfA(line, "[combat] B1MUL n=%d oid=%u pct=%u in->out=%.0f\r\n",
+                              static_cast<int>(n), oid, pct, *dmg);
+                    OutputDebugStringA(line);
+                }
+            }
+        }
     }
 
     // R222 IDEFDIAG: answers "C2 says idef>0 but nothing changes" in one run.
@@ -2442,16 +2492,18 @@ mc_done_c:
     }
 }
 
-// P3: C1 skill-id cache. Hook 0x791617 (5B: 55 8B EC 81 EC = push ebp /
-// mov ebp,esp / sub esp,0x94 first 2 bytes). At this entry the prologue has
-// NOT run, so EBP is still the CALLER frame and [ebp+0x18] = skill id
-// (CE 12-04: 2121006 -> 0x205D2E, 2001004 -> 0x1E886C). Replay the full
-// 7-byte prologue and jump to 0x791620, where P2's cave takes over.
+// P3: C1 skill-id cache. Hook 0x791617 (push ebp / mov ebp,esp / sub esp,0x94
+// first bytes). At this entry the prologue has NOT run, so EBP is still the
+// CALLER frame (0x9556ab). R228 12-11 CE proved [ebp+0x18]=0 (stale arg5) and
+// the real skill id is the caller local [ebp-0x14]: 0x9568E1 reads it right
+// after the call and compares against skill-id constants (0x2195ad etc).
+// Old note "2121006 -> 0x205D2E @ [ebp+0x18]" was a DIFFERENT frame; void.
+// Replay the full 7-byte prologue and jump to 0x791620 (P2 mob-level cave).
 // NOTE: 0x791617 and 0x791620 hooks are 9 bytes apart and do not overlap.
 extern "C" __declspec(naked) void CombatSkillIdCaveC1(void) {
     __asm {
         pushad
-        mov  eax, [ebp+0x18]               ; caller-frame skill id
+        mov  eax, [ebp-0x14]               ; caller 0x9556ab skillId local (R228)
         mov  dword ptr [g_curSkillId], eax
         popad
         push ebp                           ; replay 55
@@ -2687,6 +2739,10 @@ void SetBossLocalMode(int mode) {
     if (mode < 0) mode = 0;
     if (mode > 2) mode = 2;
     g_bossLocalMode = mode;
+}
+
+void SetDebuffPctClient(int on) {
+    g_debuffPctClient = (on != 0) ? 1 : 0;
 }
 
 static bool PatchSite(void* cave, DWORD va, const char* tag, int patchLen = 6) {

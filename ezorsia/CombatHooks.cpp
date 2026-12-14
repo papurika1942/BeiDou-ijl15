@@ -100,6 +100,45 @@ bool IsBoss(unsigned int oid) {
     return false;
 }
 } // namespace BossIdentity
+
+// 12-14 B1: bounded oid -> defense-buff pct table. Same shape as BossIdentity:
+// linear array, no heap/CRT in the packet hook. pct is in 1/10000 units.
+namespace DebuffPct {
+struct Entry { unsigned int oid; unsigned int pct; };
+constexpr int kMaxDebuff = 128;
+static Entry s_table[kMaxDebuff];
+static int s_count = 0;
+
+void Clear() { s_count = 0; }
+void Forget(unsigned int oid) {
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) {
+            s_table[i] = s_table[--s_count];
+            return;
+        }
+    }
+}
+void Remember(unsigned int oid, unsigned int pct) {
+    if (oid == 0) return;
+    if (pct == 0) { Forget(oid); return; }
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) {
+            s_table[i].pct = pct;
+            return;
+        }
+    }
+    if (s_count >= kMaxDebuff) Forget(s_table[0].oid);  // drop oldest slot
+    s_table[s_count].oid = oid;
+    s_table[s_count].pct = pct;
+    ++s_count;
+}
+unsigned int Get(unsigned int oid) {
+    for (int i = 0; i < s_count; ++i) {
+        if (s_table[i].oid == oid) return s_table[i].pct;
+    }
+    return 0;
+}
+} // namespace DebuffPct
 } // namespace CombatHooks
 
 namespace {
@@ -120,6 +159,10 @@ constexpr unsigned short kOpCharList     = 0x000B;
 constexpr unsigned short kOpGiveBuff     = 0x0020;
 constexpr unsigned short kOpCancelBuff   = 0x0021;
 constexpr unsigned short kOpCombatStats  = 0x373E;
+// 12-14 B1: apply/cancel monster status. WDEF tail short carries pct*10000.
+constexpr unsigned short kOpApplyMonsterStatus  = 0x00F2;
+constexpr unsigned short kOpCancelMonsterStatus = 0x00F3;
+constexpr unsigned short kMonsterStatusWDEF     = 0x0002;
 // Scheme S: spawn packets carry the reserved tail int = life.isBoss().
 constexpr unsigned short kOpSpawnMonster       = 0x00EC;  // SPAWN_MONSTER
 constexpr unsigned short kOpSpawnMonsterCtrl   = 0x00EE;  // SPAWN_MONSTER_CONTROL
@@ -332,6 +375,71 @@ void HandleCombatStats(const unsigned char* data, unsigned long len) {
     OutputDebugStringA(line);
 }
 
+// 12-14 B1: parse APPLY_MONSTER_STATUS(0xF2) for the defense-buff pct.
+// Server layout (PacketCreator.applyMonsterStatus), payload from data[6]:
+//   +0..3  oid (int)
+//   +4..11 writeLong(0)
+//   +12..15 firstmask  (int)
+//   +16..19 secondmask (int)
+//   +20...  stat items, 8 bytes each: short value / int skillId / short pct
+// The server writes a POSITIVE pct*10000 ONLY on the WDEF item (0x2, second
+// mask); every other item carries -1 (0xFFFF). So instead of counting set bits
+// to locate the WDEF item, we take the single positive short in [1..10000]
+// (<=100% sanity cap) as the pct. Verified against a live dump: secondmask
+// 0x0B (WATK|WDEF|MDEF), 3 items with pct -1 / +1800 / -1.
+// WDEF lives in the SECOND mask (MonsterStatus.WDEF isFirst()==false).
+void HandleApplyMonsterStatus(const unsigned char* data, unsigned long len) {
+    // data[6]=oid, data[18]=firstmask, data[22]=secondmask, stats at data[26].
+    if (len < 26 + 8) return;  // need oid + masks + at least one stat item
+    unsigned int oid = 0;
+    memcpy(&oid, data + 6, sizeof(oid));
+    if (oid == 0) return;
+    int firstMask = 0, secondMask = 0;
+    memcpy(&firstMask, data + 18, sizeof(firstMask));
+    memcpy(&secondMask, data + 22, sizeof(secondMask));
+    // WDEF must be present in the second mask; if not, this packet does not
+    // apply a defense debuff (or the server is not in client-applied mode).
+    if ((secondMask & 0x2) == 0) return;
+    int count = 0;
+    for (unsigned int m = static_cast<unsigned int>(firstMask); m; m &= (m - 1)) ++count;
+    for (unsigned int m = static_cast<unsigned int>(secondMask); m; m &= (m - 1)) ++count;
+    const unsigned long statsEnd = 26ul + static_cast<unsigned long>(count) * 8ul;
+    if (statsEnd > len) return;
+    unsigned int pct = 0;
+    for (int i = 0; i < count; ++i) {
+        const unsigned char* item = data + 26 + i * 8;
+        short tail = 0;
+        memcpy(&tail, item + 6, sizeof(tail));  // last short = pct (or -1)
+        if (tail > 0 && tail <= 10000) {        // positive == the WDEF item
+            pct = static_cast<unsigned int>(tail);
+            break;
+        }
+    }
+    if (pct == 0) return;  // no positive pct => nothing to cache
+    CombatHooks::DebuffPct::Remember(oid, pct);
+    char line[128];
+    wsprintfA(line, "[combat] B1APPLY oid=%u pct=%u fm=%08X sm=%08X n=%d\r\n",
+              oid, pct, firstMask, secondMask, count);
+    OutputDebugStringA(line);
+}
+
+// 12-14 B1: CANCEL_MONSTER_STATUS(0xF3) clears the cached pct when WDEF drops.
+// Layout: oid(4) @data[6], long0(8), firstmask(4) @data[18], secondmask(4)
+// @data[22], int0(4). If the second mask still has WDEF, the debuff persists.
+void HandleCancelMonsterStatus(const unsigned char* data, unsigned long len) {
+    if (len < 26) return;
+    unsigned int oid = 0;
+    memcpy(&oid, data + 6, sizeof(oid));
+    if (oid == 0) return;
+    int secondMask = 0;
+    memcpy(&secondMask, data + 22, sizeof(secondMask));
+    if ((secondMask & 0x2) != 0) return;  // WDEF still on -> keep the pct
+    CombatHooks::DebuffPct::Forget(oid);
+    char line[96];
+    wsprintfA(line, "[combat] B1CANCEL oid=%u sm=%08X\r\n", oid, secondMask);
+    OutputDebugStringA(line);
+}
+
 void ResetSession(const char* reason) {
     CombatHooks::g_shadowActive = 0;
     for (int i = 0; i < 6; ++i) {
@@ -388,6 +496,14 @@ void CombatHooks::DispatchRecvPacket(CInPacket* packet) {
             // HandleCombatStats already REJECTs anything but len 31 / 34.
             HandleCombatStats(data, len);
             break;
+        case kOpApplyMonsterStatus:
+            // B1: cache the WDEF defense-buff pct (positive tail short) by oid.
+            HandleApplyMonsterStatus(data, len);
+            break;
+        case kOpCancelMonsterStatus:
+            // B1: drop the cached pct when the WDEF status is cancelled.
+            HandleCancelMonsterStatus(data, len);
+            break;
         case kOpGiveBuff:
             // P2-4: both mask readers need data[6..21] and ParseComboOrbs
             // reads data[6..23], so 24 bytes is the floor for this case.
@@ -442,6 +558,7 @@ void CombatHooks::DispatchRecvPacket(CInPacket* packet) {
                 unsigned int oid = 0;
                 memcpy(&oid, data + 6, sizeof(oid));
                 CombatHooks::BossIdentity::Forget(oid);
+                CombatHooks::DebuffPct::Forget(oid);  // B1: mob dead -> drop pct
             }
             break;
         case kOpRemoveMist:
@@ -457,6 +574,7 @@ void CombatHooks::DispatchRecvPacket(CInPacket* packet) {
             ResetSession("login-server boundary");
             CombatHooks::BossIdentity::Clear();
             CombatHooks::MistCache::Clear();
+            CombatHooks::DebuffPct::Clear();  // B1
             break;
         default:
             break;

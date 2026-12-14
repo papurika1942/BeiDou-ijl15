@@ -108,5 +108,9 @@ bool Install(bool enableProbe = true, int probeBudget = 40, int siteMask = 1,
 //     info/boss=1, 861 ids) -> no spawn-packet tail required.
 void SetMistBoxCheck(int on);
 void SetBossLocalMode(int mode);
+// 12-14 B1: enable the per-mob defense-buff multiplier (1+pct/10000). Must be
+// turned on in lockstep with server debuff_pct_client_applied=true. Off (0) is
+// a strict no-op. pct is cached from APPLY_MONSTER_STATUS by oid.
+void SetDebuffPctClient(int on);
 
 } // namespace CombatDamage
