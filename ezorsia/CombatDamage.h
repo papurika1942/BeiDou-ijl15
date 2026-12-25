@@ -113,4 +113,27 @@ void SetBossLocalMode(int mode);
 // a strict no-op. pct is cached from APPLY_MONSTER_STATUS by oid.
 void SetDebuffPctClient(int on);
 
+// R243 D-line: controlled BOSS action intent. on=0 leaves 0x6685A8 native
+// (byte-for-byte); on=1 verifies the nine original bytes before arming one
+// cave there. The cave only substitutes CMob+0x3C8 (already decided at
+// 0x6684BD) for the hardcoded -1 when the mob is a known BOSS and +0x528 is
+// still nonzero. Never writes +0x528 and never redirects 0x6720C3/0x68AD7F.
+bool InstallMobAttackIntent(int on);
+// R243e diag switches: genFallback!=0 re-enables the 0x668AAD fallback call;
+// bcTap!=0 re-arms the 0x6EC9CE COutPacket ctor tap. Both default 0.
+// R251: nativePick!=0 replays 0x66E7AF/0x66A517(type 3) inside 0x6685A8.
+// R254: allowNoState!=0 lets the hook run when CMob+0x528==0 (12-20 runs were
+// controlled by the server yet +0x528==0; still gated to known BOSS templates).
+void SetBossAttackIntentOpts(int genFallback, int bcTap, int nativePick, int forceRaw, int allowNoState, int probeModes, int gate234, int calm, int rejectBadArg3, int gate240);
+// R273: unified 5s cadence + FREEZE animation skip + phoenix element weakness remap.
+void SetBossExtraOpts(int unifiedCd, int freezeAnimFix, int freezeAnimType,
+                      int phoenixWeakFix, int phoenixSlotFire, int phoenixSlotIce,
+                      int phoenixStickyFix, int phoenixStickyMs, int phoenixFireMs,
+                      int actionUnstickMs, int freezeVisualSkip,
+                      int freezeEffectSkip, int freezePoseClear,
+                      int statusAnimGate, int idleAnimFix, int nativeAtkGate,
+                      int fxDedupe, int fxDedupeMs,
+                      int freezeTintHold, int freezeTintHoldMs);
+void InstallBossExtraCaves();
+
 } // namespace CombatDamage

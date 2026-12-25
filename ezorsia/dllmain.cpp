@@ -156,6 +156,68 @@ static int g_bossDmgLocal = 0;
 // (1+pct/10000) on the local damage prediction. Must match server
 // debuff_pct_client_applied=true; default 0 keeps the old behaviour.
 static int g_debuffPctClient = 0;
+// [optional] bossAttackIntentUnderControl (R243 D): 1 = a controlled BOSS still
+// reports the action code the native state machine already decided into
+// CMob+0x3C8, instead of the hardcoded -1 at 0x6685A8. Default 0 = untouched.
+static int g_bossAttackIntentUnderControl = 0;
+// [optional] bossAttackIntentGenFallback (R243e diag): 1 = call 0x668AAD for a
+// BOSS hit with invalid stored decision (r243d behaviour). Default 0.
+static int g_bossAttackIntentGenFallback = 0;
+// [optional] bossAttackIntentBcTap (R243e diag): 1 = arm the 0x6EC9CE tap.
+// Default 0 (r243d crash happened before any [BC-CTOR] line).
+static int g_bossAttackIntentBcTap = 0;
+// [optional] bossAttackIntentNativePick (R251 D2): 1 = replay the native
+// attack pickers 0x66E7AF / 0x66A517(type 3) at the controlled hook 0x6685A8.
+static int g_bossAttackIntentNativePick = 0;
+// [optional] bossAttackIntentForceRaw (R252): 0 = off; 12..29 = when the
+// pickers fail and no activity is in flight, emit this client raw directly
+// (0x667BE5 9-arg shape: arg2=0, arg3=0, arg4=1). Only when NativePick=1.
+static int g_bossAttackIntentForceRaw = 0;
+// [optional] bossAttackIntentAllowNoState (R254): 1 = let the D hook run when
+// CMob+0x528==0 (12-20 controlled runs all had +0x528==0/+0x538==0; the handle
+// is an async mob resource, not the control flag). Still restricted to BOSS
+// templates. Default 0 = r243j behaviour.
+static int g_bossAttackIntentAllowNoState = 0;
+// [optional] bossAttackIntentProbeModes (R263): 1 = in the controlled hook
+// try 0x66A517 target modes 3/2/1/0 (native first) and feed the first success
+// into 0x66B6FC; logs [D-PROBE]. Only when UnderControl=1 && NativePick=1.
+static int g_bossAttackIntentProbeModes = 0;
+// [optional] bossAttackIntentGate234 (R266 probe): 1 = temporarily clear the
+// CMob+0x234 picker gate (save/restore around 0x66E7AF + 0x66A517 calls only)
+// when it is non-zero under control. Default 0 = untouched.
+static int g_bossAttackIntentGate234 = 0;
+// [optional] bossAttackIntentGate240 (R285): 1 = temporarily clear CMob+0x240
+// (FREEZE counter) around the native picker calls and the 0x66B6FC emit.
+static int g_bossAttackIntentGate240 = 0;
+// [optional] bossAttackIntentCalm (R271): 1 = slower controlled-BOSS attack
+// pacing (picker 1400->2200 ms, busy-reset 450->1200 ms) so the attack
+// animation finishes before the next one starts. Default 0 = r267a pacing.
+static int g_bossAttackIntentCalm = 0;
+// [optional] bossAttackIntentRejectBadArg3 (R271): 1 = reject native picker
+// hits whose arg3 is outside [0,0xFFFF] (uninitialised stack garbage that
+// plays an attack animation with no effect/damage). Default 0 = untouched.
+static int g_bossAttackIntentRejectBadArg3 = 0;
+// [optional] R273: unified 5s cadence, FREEZE animation skip, phoenix weakness remap.
+static int g_bossAttackIntentUnifiedCd = 0;
+static int g_bossFreezeAnimFix = 0;
+static int g_bossFreezeAnimType = -1;
+static int g_phoenixElementWeakFix = 0;
+static int g_phoenixWeakSlotFire = 20;   // 0x14 = poison slot
+static int g_phoenixWeakSlotIce = 16;    // 0x10 = lightning slot
+static int g_phoenixWeakSticky = 0;      // R274: keep phoenix weakness across status refreshes
+static int g_phoenixWeakStickyMs = 30000;
+static int g_phoenixWeakFireMs = 10000;  // R278: fire phoenix real debuff lifetime (ms)
+static int g_bossActionUnstickMs = 0;    // R281: release foreign busy lock (FREEZE pin) after N ms
+static int g_bossFreezeVisualSkip = 0;   // R287: skip 0x66B562 freeze work (9BBD88+6642B0) for BOSS
+static int g_bossFreezeEffectSkip = 0;   // R287: skip 0x6642B0 freeze effect rebuild for BOSS
+static int g_bossFreezePoseClear = 0;    // R290: clear +0x240/+0x528/+0x52c for BOSS while frozen
+static int g_bossStatusAnimGate = 0;     // R291: skip status-apply pose lock (0x67205F) for BOSS
+static int g_bossIdleAnimFix = 0;        // R292: skip BOSS local wander gen (0x6684B0) that resets SetAnim every tick
+static int g_bossNativeAtkGate = 0;      // R296: BOSS native raw 12..29 -> 6 (wander) unless emitted by Decide
+static int g_bossFxDedupe = 0;           // R299: skip native every-frame 0x66D9C0 empty skill fx for BOSS
+static int g_bossFxDedupeMs = 400;       // R299: same-(mob,raw) window for non-Decide 0x66D9C0 callers
+static int g_bossFreezeTintHold = 0;     // R299: hold last BOSS tint across white frames of 0x66E9F7
+static int g_bossFreezeTintHoldMs = 600; // R299: hold window (ms) for the tint guard
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
@@ -356,7 +418,7 @@ static int g_dotLocalTickNumberHide = 0;
 // 0x66F27A. skillId register/[ebp-0x3c] is left untouched, so the separate
 // mob mini-animation lookup still uses the original ID.
 // Off by default; config key [optional] fireDotTint=1.
-static int g_fireDotTint = 0;
+int g_fireDotTint = 0;   // R276: shared with CombatDamage.cpp (0x66F193 now owned by PhoenixTickCave)
 
 // R105: auto flash-jump (double-tap jump -> DoActiveSkill 4111006).
 // Lifted from flarum 0321 (post 2525) verbatim in mechanism; only jobs 411/412.
@@ -1305,6 +1367,37 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_mistBoxCheck = reader.GetInteger("optional", "mistBoxCheck", 0);
 			g_bossDmgLocal = reader.GetInteger("optional", "bossDmgLocal", 0);
 			g_debuffPctClient = reader.GetInteger("optional", "debuffPctClient", 0);
+			g_bossAttackIntentUnderControl = reader.GetInteger("optional", "bossAttackIntentUnderControl", 0);
+			g_bossAttackIntentGenFallback = reader.GetInteger("optional", "bossAttackIntentGenFallback", 0);
+			g_bossAttackIntentBcTap = reader.GetInteger("optional", "bossAttackIntentBcTap", 0);
+			g_bossAttackIntentNativePick = reader.GetInteger("optional", "bossAttackIntentNativePick", 0);
+			g_bossAttackIntentForceRaw = reader.GetInteger("optional", "bossAttackIntentForceRaw", 0);
+			g_bossAttackIntentAllowNoState = reader.GetInteger("optional", "bossAttackIntentAllowNoState", 0);
+			g_bossAttackIntentProbeModes = reader.GetInteger("optional", "bossAttackIntentProbeModes", 0);
+			g_bossAttackIntentGate234 = reader.GetInteger("optional", "bossAttackIntentGate234", 0);
+			g_bossAttackIntentGate240 = reader.GetInteger("optional", "bossAttackIntentGate240", 0);
+			g_bossAttackIntentCalm = reader.GetInteger("optional", "bossAttackIntentCalm", 0);
+			g_bossAttackIntentRejectBadArg3 = reader.GetInteger("optional", "bossAttackIntentRejectBadArg3", 0);
+			g_bossAttackIntentUnifiedCd = reader.GetInteger("optional", "bossAttackIntentUnifiedCd", 0);
+			g_bossFreezeAnimFix = reader.GetInteger("optional", "bossFreezeAnimFix", 0);
+			g_bossFreezeAnimType = reader.GetInteger("optional", "bossFreezeAnimType", -1);
+			g_phoenixElementWeakFix = reader.GetInteger("optional", "phoenixElementWeakFix", 0);
+			g_phoenixWeakSlotFire = reader.GetInteger("optional", "phoenixWeakSlotFire", 20);
+			g_phoenixWeakSlotIce = reader.GetInteger("optional", "phoenixWeakSlotIce", 16);
+			g_phoenixWeakSticky = reader.GetInteger("optional", "phoenixWeakSticky", 0);
+			g_phoenixWeakStickyMs = reader.GetInteger("optional", "phoenixWeakStickyMs", 30000);
+			g_phoenixWeakFireMs = reader.GetInteger("optional", "phoenixWeakFireMs", 10000);
+			g_bossActionUnstickMs = reader.GetInteger("optional", "bossActionUnstickMs", 0);
+			g_bossFreezeVisualSkip = reader.GetInteger("optional", "bossFreezeVisualSkip", 0);
+			g_bossFreezeEffectSkip = reader.GetInteger("optional", "bossFreezeEffectSkip", 0);
+			g_bossFreezePoseClear = reader.GetInteger("optional", "bossFreezePoseClear", 0);
+			g_bossStatusAnimGate = reader.GetInteger("optional", "bossStatusAnimGate", 0);
+			g_bossIdleAnimFix = reader.GetInteger("optional", "bossIdleAnimFix", 0);
+			g_bossNativeAtkGate = reader.GetInteger("optional", "bossNativeAtkGate", 0);
+			g_bossFxDedupe = reader.GetInteger("optional", "bossFxDedupe", 0);
+			g_bossFxDedupeMs = reader.GetInteger("optional", "bossFxDedupeMs", 400);
+			g_bossFreezeTintHold = reader.GetInteger("optional", "bossFreezeTintHold", 0);
+			g_bossFreezeTintHoldMs = reader.GetInteger("optional", "bossFreezeTintHoldMs", 600);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
@@ -1509,6 +1602,22 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 		} else {
 			std::cout << "[combat] damage cave disabled (optional:damageInject=0)" << std::endl;
 		}
+		// R243 D-line: independent of damageInject. Default 0 leaves 0x6685A8
+		// byte-for-byte native; switching it on arms the controlled-BOSS
+		// action-intent cave without touching +0x528 or any soft-stun path.
+		CombatDamage::SetBossAttackIntentOpts(g_bossAttackIntentGenFallback, g_bossAttackIntentBcTap, g_bossAttackIntentNativePick, g_bossAttackIntentForceRaw, g_bossAttackIntentAllowNoState, g_bossAttackIntentProbeModes, g_bossAttackIntentGate234, g_bossAttackIntentCalm, g_bossAttackIntentRejectBadArg3, g_bossAttackIntentGate240);
+		if (!CombatDamage::InstallMobAttackIntent(g_bossAttackIntentUnderControl)) {
+			std::cout << "[D-RAW] cave install FAILED" << std::endl;
+		}
+		CombatDamage::SetBossExtraOpts(g_bossAttackIntentUnifiedCd, g_bossFreezeAnimFix,
+			g_bossFreezeAnimType, g_phoenixElementWeakFix,
+			g_phoenixWeakSlotFire, g_phoenixWeakSlotIce,
+			g_phoenixWeakSticky, g_phoenixWeakStickyMs,
+			g_phoenixWeakFireMs, g_bossActionUnstickMs, g_bossFreezeVisualSkip,
+			g_bossFreezeEffectSkip, g_bossFreezePoseClear, g_bossStatusAnimGate, g_bossIdleAnimFix,
+			g_bossNativeAtkGate, g_bossFxDedupe, g_bossFxDedupeMs,
+			g_bossFreezeTintHold, g_bossFreezeTintHoldMs);
+		CombatDamage::InstallBossExtraCaves();
 #if FUSION_TIER >= 42
 		// R42: four gameplay byte patches. Physically compiled out below tier 42
 		// so a staged build cannot write them even if a stale config sets them true.
