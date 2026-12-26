@@ -2829,6 +2829,9 @@ static unsigned int g_bossCave240Saved = 0;
 static DWORD g_bossCave240Mob = 0;
 static int g_bossCave240Cleared = 0;
 static unsigned long g_bossGate240ClearCount = 0;
+// R300: MobAttackIntentCave runs for EVERY mob that reaches 0x6685A8, so its
+// arg overwrite and temporary +0x234/+0x240 clears must be BOSS-only.
+static int g_bossCaveIsBoss = 0;
 static int g_bossProbeWinMode = -1;
 // R264 probe: throttled state dump (s130/a144/f250/...) + once-per-mob
 // template attack-table dump so we can see what happens while stunned.
@@ -3334,6 +3337,21 @@ static void LogPostCall(int out) {
     OutputDebugStringA(line);
 }
 
+// R300: 0x6685A8 is shared by normal mobs; only BOSS templates may receive
+// the picker args or the temporary +0x234/+0x240 gate clears. Non-BOSS mobs
+// must keep their native raw=-1/zero-arg call so FREEZE/STUN still stops them.
+static int __cdecl BossCaveIsBoss(DWORD mob) {
+    if (!mob) return 0;
+    __try {
+        const unsigned int tplA = *reinterpret_cast<const unsigned int*>(mob + 0x188);
+        const unsigned int tplB = *reinterpret_cast<const unsigned int*>(mob + 0x18C);
+        return (IsBossMobId(tplA ? DecodeTplIdPtr(tplA) : 0u) ||
+                IsBossMobId(tplB ? DecodeTplIdPtr(tplB) : 0u)) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 extern "C" __declspec(naked) void MobAttackIntentCave(void) {
     __asm {
         ; R249 fix (r243e repro log ended at "[E] pre-66B6FC raw=-1", no
@@ -3353,6 +3371,16 @@ extern "C" __declspec(naked) void MobAttackIntentCave(void) {
         pop  edx                       ; restores exact entry esp; return
         pop  ecx                       ; address and ebx are never touched
         ; eax = chosen raw; replaces the original "push -1".
+        ; R300: everything below is BOSS-only; normal mobs must go straight to
+        ; the native raw=-1 / zero-arg 0x66B6FC call with their gates intact.
+        pushad
+        push ebx
+        call BossCaveIsBoss
+        add  esp, 4
+        mov  dword ptr g_bossCaveIsBoss, eax
+        popad
+        cmp  dword ptr g_bossCaveIsBoss, 0
+        je   short r300_native_call
         ; R251: at this point esp points at the 8 zero arg slots the original
         ; caller pushed at 0x6685A0..0x6685A7: [esp]=arg2 .. [esp+1Ch]=arg9.
         ; Overwrite arg2..arg4 with the native picker outputs (all zero when
@@ -3392,6 +3420,7 @@ r267_skip_cave_gate:
         mov  dword ptr [ebx+0240h], 0
         mov  dword ptr g_bossCave240Cleared, 1
 r285_skip_cave_gate240:
+r300_native_call:
         push eax                       ; arg1 = raw
         mov  ecx, ebx                  ; this = CMob
         mov  eax, 066B6FCh
@@ -3765,6 +3794,84 @@ __declspec(naked) static void TintHoldCave(void) {
     tintsame:
         mov eax, 066F3B8h
         jmp eax
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R301: native-AI-under-soft-control. Read-side bypass of the +0x234/+0x240
+// control gates at the three native pick/damage sites for BOSS templates only.
+// Nothing in CMob is written: STUN/FREEZE status bits, tint, animations and
+// server-side stun mastery stay intact, while 0x66A517 / 0x66E7AF / 0x66D9C0
+// see the gates as clear for BOSS -> native template cadence and damage.
+// Non-BOSS mobs replay the exact original cmp/jne sequence.
+static int g_bossNativeAiUnderControl = 0;
+
+__declspec(naked) static void BossGateA517Cave(void) {
+    __asm {
+        pushad
+        push ebx
+        call BossCaveIsBoss
+        add  esp, 4
+        mov  dword ptr g_bossCaveIsBoss, eax
+        popad
+        cmp  dword ptr g_bossCaveIsBoss, 0
+        jne  short g_a517_pass
+        cmp  dword ptr [ebx+0x234], esi
+        jne  short g_a517_fail
+        cmp  dword ptr [ebx+0x240], esi
+        jne  short g_a517_fail
+    g_a517_pass:
+        mov  eax, 066A598h
+        jmp  eax
+    g_a517_fail:
+        mov  eax, 066AEACh
+        jmp  eax
+    }
+}
+
+__declspec(naked) static void BossGateD9C0Cave(void) {
+    __asm {
+        pushad
+        push ebx
+        call BossCaveIsBoss
+        add  esp, 4
+        mov  dword ptr g_bossCaveIsBoss, eax
+        popad
+        cmp  dword ptr g_bossCaveIsBoss, 0
+        jne  short g_d9c0_pass
+        cmp  dword ptr [ebx+0x234], edi
+        jne  short g_d9c0_fail
+        cmp  dword ptr [ebx+0x240], edi
+        jne  short g_d9c0_fail
+    g_d9c0_pass:
+        mov  eax, 066DA13h
+        jmp  eax
+    g_d9c0_fail:
+        mov  eax, 066E135h
+        jmp  eax
+    }
+}
+
+__declspec(naked) static void BossGateE7AFCave(void) {
+    __asm {
+        pushad
+        push esi
+        call BossCaveIsBoss
+        add  esp, 4
+        mov  dword ptr g_bossCaveIsBoss, eax
+        popad
+        cmp  dword ptr g_bossCaveIsBoss, 0
+        jne  short g_e7af_pass
+        cmp  dword ptr [esi+0x234], edx
+        jne  short g_e7af_fail
+        cmp  dword ptr [esi+0x240], edx
+        jne  short g_e7af_fail
+    g_e7af_pass:
+        mov  eax, 066E7F0h
+        jmp  eax
+    g_e7af_fail:
+        mov  eax, 066E90Ch
+        jmp  eax
     }
 }
 
@@ -4411,7 +4518,9 @@ void SetBossExtraOpts(int unifiedCd, int freezeAnimFix, int freezeAnimType,
                       int freezeEffectSkip, int freezePoseClear,
                       int statusAnimGate, int idleAnimFix, int nativeAtkGate,
                       int fxDedupe, int fxDedupeMs,
-                      int freezeTintHold, int freezeTintHoldMs) {
+                      int freezeTintHold, int freezeTintHoldMs,
+                      int nativeAiUnderControl) {
+    g_bossNativeAiUnderControl = (nativeAiUnderControl != 0) ? 1 : 0;
     g_bossFxDedupe = (fxDedupe != 0) ? 1 : 0;
     g_bossFxDedupeMs = (fxDedupeMs > 0) ? fxDedupeMs : 400;
     g_bossFreezeTintHold = (freezeTintHold != 0) ? 1 : 0;
@@ -5281,6 +5390,8 @@ void InstallBossExtraCaves() {
               g_bossFxDedupe, g_bossFxDedupeMs,
               g_bossFreezeTintHold, g_bossFreezeTintHoldMs);
     OutputDebugStringA(line);
+    wsprintfA(line, "[R301] nativeAiUnderControl=%d\r\n", g_bossNativeAiUnderControl);
+    OutputDebugStringA(line);
     __try {
         // R291: status-apply pose lock (0x67205F in 0x671B71) + SetAnim probe.
         if (g_bossStatusAnimGate || g_bossAttackIntentDiag) {
@@ -5491,6 +5602,45 @@ void InstallBossExtraCaves() {
                           static_cast<unsigned>(q[2]));
             }
             OutputDebugStringA(line);
+        }
+        // R301: BOSS native AI read-side gate bypass (3 sites, 18 bytes each).
+        if (g_bossNativeAiUnderControl) {
+            struct AiGateSpec {
+                DWORD va; const char* name; void* fn;
+                const unsigned char* want;
+            };
+            static const unsigned char wA517[18] = {
+                0x39,0xB3,0x34,0x02,0x00,0x00,0x0F,0x85,0x20,0x09,0x00,0x00,
+                0x39,0xB3,0x40,0x02,0x00,0x00
+            };
+            static const unsigned char wD9C0[18] = {
+                0x39,0xBB,0x34,0x02,0x00,0x00,0x0F,0x85,0x46,0x07,0x00,0x00,
+                0x39,0xBB,0x40,0x02,0x00,0x00
+            };
+            static const unsigned char wE7AF[18] = {
+                0x39,0x96,0x34,0x02,0x00,0x00,0x0F,0x85,0x28,0x01,0x00,0x00,
+                0x39,0x96,0x40,0x02,0x00,0x00
+            };
+            const AiGateSpec specs[3] = {
+                { 0x66A580, "66A580", reinterpret_cast<void*>(&BossGateA517Cave), wA517 },
+                { 0x66D9E3, "66D9E3", reinterpret_cast<void*>(&BossGateD9C0Cave), wD9C0 },
+                { 0x66E7D8, "66E7D8", reinterpret_cast<void*>(&BossGateE7AFCave), wE7AF },
+            };
+            for (int i = 0; i < 3; ++i) {
+                const unsigned char* q = reinterpret_cast<const unsigned char*>(specs[i].va);
+                bool ok = true;
+                for (int k = 0; k < 18; ++k) if (q[k] != specs[i].want[k]) ok = false;
+                if (ok) {
+                    Memory::CodeCave(specs[i].fn, specs[i].va, 18);
+                    wsprintfA(line, "[R301] cave @%s armed first=%02X\r\n",
+                              specs[i].name, static_cast<unsigned>(*q));
+                } else {
+                    wsprintfA(line, "[R301] cave @%s MISMATCH got=%02X %02X %02X\r\n",
+                              specs[i].name, static_cast<unsigned>(q[0]),
+                              static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
+                }
+                OutputDebugStringA(line);
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         OutputDebugStringA("[R273] cave install EXCEPTION\r\n");

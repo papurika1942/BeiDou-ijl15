@@ -218,6 +218,7 @@ static int g_bossFxDedupe = 0;           // R299: skip native every-frame 0x66D9
 static int g_bossFxDedupeMs = 400;       // R299: same-(mob,raw) window for non-Decide 0x66D9C0 callers
 static int g_bossFreezeTintHold = 0;     // R299: hold last BOSS tint across white frames of 0x66E9F7
 static int g_bossFreezeTintHoldMs = 600; // R299: hold window (ms) for the tint guard
+static int g_bossNativeAiUnderControl = 0; // R301: read-side BOSS gate bypass, native AI cadence
 // [optional] assassinNative (R38 AN1): 1 = 4221001 also takes the weapon-typed
 // native crit base (0x765095) on top of its WZ 90/250, so it eats passive +
 // sharp eyes + stun mastery 5110000 + war-god 21110000 + C2 like any other
@@ -1398,6 +1399,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_bossFxDedupeMs = reader.GetInteger("optional", "bossFxDedupeMs", 400);
 			g_bossFreezeTintHold = reader.GetInteger("optional", "bossFreezeTintHold", 0);
 			g_bossFreezeTintHoldMs = reader.GetInteger("optional", "bossFreezeTintHoldMs", 600);
+			g_bossNativeAiUnderControl = reader.GetInteger("optional", "bossNativeAiUnderControl", 0);
 			g_assassinNative = reader.GetInteger("optional", "assassinNative", 1);
 			g_assassinRushProbe = reader.GetInteger("optional", "assassinRushProbe", 0);
 			g_assassinDashClamp = reader.GetInteger("optional", "assassinDashClamp", 1);
@@ -1616,7 +1618,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD  ul_reason_for_call, LPVOID lpReser
 			g_phoenixWeakFireMs, g_bossActionUnstickMs, g_bossFreezeVisualSkip,
 			g_bossFreezeEffectSkip, g_bossFreezePoseClear, g_bossStatusAnimGate, g_bossIdleAnimFix,
 			g_bossNativeAtkGate, g_bossFxDedupe, g_bossFxDedupeMs,
-			g_bossFreezeTintHold, g_bossFreezeTintHoldMs);
+			g_bossFreezeTintHold, g_bossFreezeTintHoldMs,
+			g_bossNativeAiUnderControl);
 		CombatDamage::InstallBossExtraCaves();
 #if FUSION_TIER >= 42
 		// R42: four gameplay byte patches. Physically compiled out below tier 42

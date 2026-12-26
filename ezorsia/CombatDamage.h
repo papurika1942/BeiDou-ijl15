@@ -133,7 +133,8 @@ void SetBossExtraOpts(int unifiedCd, int freezeAnimFix, int freezeAnimType,
                       int freezeEffectSkip, int freezePoseClear,
                       int statusAnimGate, int idleAnimFix, int nativeAtkGate,
                       int fxDedupe, int fxDedupeMs,
-                      int freezeTintHold, int freezeTintHoldMs);
+                      int freezeTintHold, int freezeTintHoldMs,
+                      int nativeAiUnderControl);
 void InstallBossExtraCaves();
 
 } // namespace CombatDamage
