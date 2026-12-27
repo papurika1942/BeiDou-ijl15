@@ -3891,7 +3891,7 @@ static void __cdecl R303MoveProbe(DWORD mob, int moveLen, DWORD ebp) {
     g_r303ProbeMob = mob;
     g_r303ProbeTick = now;
     ++g_r303ProbeCount;
-    char line[256];
+    char line[512];
     __try {
         const DWORD* stage = reinterpret_cast<const DWORD*>(0xbebfa4);
         const DWORD ctl = stage[0x68 / 4];
@@ -3904,9 +3904,27 @@ static void __cdecl R303MoveProbe(DWORD mob, int moveLen, DWORD ebp) {
         const unsigned int t52c = *reinterpret_cast<const unsigned char*>(mob + 0x52c);
         const DWORD c3c0 = *reinterpret_cast<const DWORD*>(mob + 0x3c0);
         const DWORD tpl = *reinterpret_cast<const DWORD*>(mob + 0x188);
-        wsprintfA(line, "[R303] mv n=%lu mob=%08X tpl=%08X len=%ld s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X\r\n",
-                  g_r303ProbeCount, mob, tpl, moveLen, s130, a234, a240, st528,
-                  t52c, c3c0, ctl, static_cast<unsigned long>(now - ctlTick), mgr);
+        // R305: read-only extension of the R303 snapshot (no behavior change).
+        // ebp is the native 0x6675A8 frame; dx/dy are 0x642710 outputs, and
+        // arr108/cnt108 are the movement fragment queue it consumes.
+        const DWORD* fr = reinterpret_cast<const DWORD*>(ebp);
+        const int dx = static_cast<int>(fr[-0x58 / 4]);
+        const int dy = static_cast<int>(fr[-0x54 / 4]);
+        const DWORD since = now - *reinterpret_cast<const DWORD*>(mob + 0x468);
+        const DWORD arr108 = mgr ? *reinterpret_cast<const DWORD*>(mgr + 0x108) : 0u;
+        const DWORD cnt108 = arr108 ? (*reinterpret_cast<const DWORD*>(arr108 - 4) - 1u) : 0u;
+        const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
+        const DWORD ai = obj ? (obj - 0xc) : 0u;
+        const DWORD a18 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x18) : 0u;
+        const DWORD a250 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x250) : 0u;
+        const DWORD a38c = *reinterpret_cast<const DWORD*>(mob + 0x38c);
+        const DWORD a1a0 = *reinterpret_cast<const DWORD*>(mob + 0x1a0);
+        const DWORD a25c = *reinterpret_cast<const DWORD*>(mob + 0x25c);
+        const DWORD a2b0 = *reinterpret_cast<const DWORD*>(mob + 0x2b0);
+        wsprintfA(line, "[R303] mv n=%lu mob=%08X tpl=%08X len=%ld dx=%ld dy=%ld since=%lu s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X arr=%08X cnt=%lu ai=%08X a18=%lu a250=%lu a38c=%lu a1a0=%08X a25c=%lu a2b0=%lu\r\n",
+                  g_r303ProbeCount, mob, tpl, moveLen, dx, dy, since, s130, a234, a240,
+                  st528, t52c, c3c0, ctl, static_cast<unsigned long>(now - ctlTick), mgr,
+                  arr108, cnt108, ai, a18, a250, a38c, a1a0, a25c, a2b0);
         OutputDebugStringA(line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         OutputDebugStringA("[R303] mv probe EXCEPTION\r\n");
