@@ -3875,6 +3875,68 @@ __declspec(naked) static void BossGateE7AFCave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R303: BOSS-only MOVE_LIFE movement diagnostic. Native tick 0x667D30 decides
+// whether to send MOVE_LIFE (0xBF) from [ebp-0x4c] = movement data length.
+// Log a read-only snapshot once per second per BOSS so the exact blocker of
+// "controlled BOSS does not chase" can be identified on-machine. Replays the
+// original cmp/jle and jumps back into the original flow.
+static unsigned long g_r303ProbeMob = 0;
+static unsigned long g_r303ProbeTick = 0;
+static unsigned long g_r303ProbeCount = 0;
+
+static void __cdecl R303MoveProbe(DWORD mob, int moveLen, DWORD ebp) {
+    const unsigned long now = GetTickCount();
+    if (mob == g_r303ProbeMob && now - g_r303ProbeTick < 1000) return;
+    g_r303ProbeMob = mob;
+    g_r303ProbeTick = now;
+    ++g_r303ProbeCount;
+    char line[256];
+    __try {
+        const DWORD* stage = reinterpret_cast<const DWORD*>(0xbebfa4);
+        const DWORD ctl = stage[0x68 / 4];
+        const DWORD ctlTick = stage[0x6c / 4];
+        const DWORD mgr = *reinterpret_cast<const DWORD*>(0xbeded4);
+        const DWORD s130 = *reinterpret_cast<const DWORD*>(mob + 0x130);
+        const DWORD a234 = *reinterpret_cast<const DWORD*>(mob + 0x234);
+        const DWORD a240 = *reinterpret_cast<const DWORD*>(mob + 0x240);
+        const DWORD st528 = *reinterpret_cast<const DWORD*>(mob + 0x528);
+        const unsigned int t52c = *reinterpret_cast<const unsigned char*>(mob + 0x52c);
+        const DWORD c3c0 = *reinterpret_cast<const DWORD*>(mob + 0x3c0);
+        const DWORD tpl = *reinterpret_cast<const DWORD*>(mob + 0x188);
+        wsprintfA(line, "[R303] mv n=%lu mob=%08X tpl=%08X len=%ld s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X\r\n",
+                  g_r303ProbeCount, mob, tpl, moveLen, s130, a234, a240, st528,
+                  t52c, c3c0, ctl, static_cast<unsigned long>(now - ctlTick), mgr);
+        OutputDebugStringA(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        OutputDebugStringA("[R303] mv probe EXCEPTION\r\n");
+    }
+}
+
+__declspec(naked) static void BossMoveProbeCave(void) {
+    __asm {
+        pushad
+        mov  ecx, ebx
+        call BossCaveIsBoss
+        test eax, eax
+        je   short r303_skip
+        push ebp
+        push dword ptr [ebp-0x4c]
+        push ebx
+        call R303MoveProbe
+        add  esp, 12
+    r303_skip:
+        popad
+        cmp  dword ptr [ebp-0x4c], edi
+        jle  short r303_to_e40
+        mov  eax, 0667D39h
+        jmp  eax
+    r303_to_e40:
+        mov  eax, 0667E40h
+        jmp  eax
+    }
+}
+
 // R247 diagnostic tap: COutPacket ctor 0x6EC9CE takes the opcode as arg1.
 // Every MOVE_LIFE (0xBC) packet must pass here. Logging the caller's return
 // address tells whether all 0xBC traffic comes from 0x66B6FC or whether a
@@ -5641,6 +5703,23 @@ void InstallBossExtraCaves() {
                 }
                 OutputDebugStringA(line);
             }
+            // R303: BOSS-only MOVE_LIFE length probe @0x667D30 (9 bytes).
+            static const unsigned char wD30[9] = {
+                0x39,0x7D,0xB4,0x0F,0x8E,0x07,0x01,0x00,0x00
+            };
+            const unsigned char* qd = reinterpret_cast<const unsigned char*>(0x667D30);
+            bool okd = true;
+            for (int k = 0; k < 9; ++k) if (qd[k] != wD30[k]) okd = false;
+            if (okd) {
+                Memory::CodeCave(reinterpret_cast<void*>(&BossMoveProbeCave), 0x667D30, 9);
+                wsprintfA(line, "[R303] cave @667D30 armed first=%02X\r\n",
+                          static_cast<unsigned>(*qd));
+            } else {
+                wsprintfA(line, "[R303] cave @667D30 MISMATCH got=%02X %02X %02X\r\n",
+                          static_cast<unsigned>(qd[0]), static_cast<unsigned>(qd[1]),
+                          static_cast<unsigned>(qd[2]));
+            }
+            OutputDebugStringA(line);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         OutputDebugStringA("[R273] cave install EXCEPTION\r\n");
