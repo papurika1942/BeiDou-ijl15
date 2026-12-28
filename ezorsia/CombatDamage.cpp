@@ -4294,9 +4294,10 @@ __declspec(naked) static void BossMoveGateCave(void) {
         mov  eax, 0663922h
         call eax
         pushad
-        mov  edx, dword ptr [esp]
+        mov  edx, dword ptr [esp+1Ch]
+        mov  ecx, dword ptr [esp+24h]
         push 0
-        push 0
+        push ecx
         push edx
         push esi
         push 11
@@ -4305,6 +4306,153 @@ __declspec(naked) static void BossMoveGateCave(void) {
         popad
         push 066B56Ah
         ret
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R310: controlled-BOSS walk-path probes. R309 showed 0x66E32D returns at the
+// focus gate (0x66E35A, focus == 0) in both free and controlled segments, so
+// the chase chain 0x66E38D..0x66E62C is never reached and is not the walk
+// source. The only native 0xBC MOVE_LIFE builder from the AI tick is the
+// arg1 < 0 path of 0x66B6FC (0x66BB8E -> 0x66BC67), reached via the wander
+// branch 0x668458 -> 0x6684FC (esi gate) -> 0x6685AC. R310 taps that chain.
+//   0 0x66845D  call 0x66e9f7   wander branch taken (EAX result in v1)
+//   1 0x6684FC  esi gate value before 0x6644f3 (-1 means "may wander/move")
+//   2 0x6685AC  call 0x66b6fc with arg1 = -1 (move request)
+//   3 0x66BB90  0x66B6FC arg1<0 branch entered (v1=arg1, v2=[ebp-0x10])
+//   4 0x66BC67  push 0xBC (MOVE_LIFE packet being built)
+static unsigned long g_r310Mob[5] = { 0 };
+static unsigned long g_r310Tick[5] = { 0 };
+static unsigned long g_r310Cnt[5] = { 0 };
+static const char* const g_r310Tag[5] = {
+    "W458", "W4FC", "W5AC", "WBB8E", "WBC"
+};
+
+static void __cdecl R310Log(int site, DWORD mob, DWORD v1, DWORD v2, DWORD v3) {
+    if (site < 0 || site >= 5 || !mob) return;
+    if (!BossCaveIsBoss(mob)) return;
+    const unsigned long now = GetTickCount();
+    if (mob == g_r310Mob[site] && now - g_r310Tick[site] < 500) return;
+    g_r310Mob[site] = mob;
+    g_r310Tick[site] = now;
+    ++g_r310Cnt[site];
+    char line[384];
+    __try {
+        const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
+        const DWORD ai = obj ? (obj - 0xc) : 0u;
+        const DWORD a18 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x18) : 0u;
+        const DWORD a250 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x250) : 0u;
+        const DWORD a254 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x254) : 0u;
+        const DWORD a234 = *reinterpret_cast<const DWORD*>(mob + 0x234);
+        const DWORD a240 = *reinterpret_cast<const DWORD*>(mob + 0x240);
+        const DWORD a528 = *reinterpret_cast<const DWORD*>(mob + 0x528);
+        const DWORD a334 = *reinterpret_cast<const DWORD*>(mob + 0x334);
+        const DWORD a524 = *reinterpret_cast<const DWORD*>(mob + 0x524);
+        const DWORD a538 = *reinterpret_cast<const DWORD*>(mob + 0x538);
+        const DWORD a2a4 = *reinterpret_cast<const DWORD*>(mob + 0x2a4);
+        const DWORD obj118 = *reinterpret_cast<const DWORD*>(mob + 0x118);
+        const DWORD a110 = obj118 ? *reinterpret_cast<const DWORD*>(obj118 - 0xc + 0x110) : 0u;
+        wsprintfA(line,
+            "[R310] %s n=%lu mob=%08X v1=%08X v2=%08X v3=%08X ai=%08X a18=%lu a250=%08X a254=%08X a234=%lu a240=%lu a528=%08X a334=%lu a524=%lu a538=%08X a2a4=%lu a110=%08X\r\n",
+            g_r310Tag[site], g_r310Cnt[site], mob, v1, v2, v3, ai,
+            a18, a250, a254, a234, a240, a528, a334, a524, a538, a2a4, a110);
+        OutputDebugStringA(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        OutputDebugStringA("[R310] probe EXCEPTION\r\n");
+    }
+}
+
+// @0x66845D replaces `call 0x66e9f7` (5 bytes); thiscall + 1 stack arg.
+__declspec(naked) static void BossWalk458Cave(void) {
+    __asm {
+        pushad
+        push 0
+        push 0
+        push 0
+        push ebx
+        push 0
+        call R310Log
+        add  esp, 20
+        popad
+        push 0668462h
+        mov  eax, 066E9F7h
+        jmp  eax
+    }
+}
+
+// @0x6684FC replaces `call 0x6644f3` (5 bytes); esi already holds the gate
+// value (-1 => wander allowed) right before the call.
+__declspec(naked) static void BossWalk4FCCave(void) {
+    __asm {
+        pushad
+        mov  edx, dword ptr [esp+4]
+        push 0
+        push 0
+        push edx
+        push ebx
+        push 1
+        call R310Log
+        add  esp, 20
+        popad
+        push 0668501h
+        mov  eax, 06644F3h
+        jmp  eax
+    }
+}
+
+// @0x6685AC replaces `call 0x66b6fc` (5 bytes); arg1 = -1 already pushed.
+__declspec(naked) static void BossWalk5ACCave(void) {
+    __asm {
+        pushad
+        push 0
+        push 0
+        push 0FFFFFFFFh
+        push ebx
+        push 2
+        call R310Log
+        add  esp, 20
+        popad
+        push 06685B1h
+        mov  eax, 066B6FCh
+        jmp  eax
+    }
+}
+
+// @0x66BB90 replaces `call 0x66379d` (5 bytes) inside 0x66B6FC arg1<0 branch.
+__declspec(naked) static void BossWalkBBCave(void) {
+    __asm {
+        pushad
+        mov  edx, dword ptr [ebp-010h]
+        mov  eax, dword ptr [ebp+8]
+        push edx
+        push 0
+        push eax
+        push ebx
+        push 3
+        call R310Log
+        add  esp, 20
+        popad
+        push 066BB95h
+        mov  eax, 066379Dh
+        jmp  eax
+    }
+}
+
+// @0x66BC67 replaces `push 0xbc` (5 bytes) right before packet ctor.
+__declspec(naked) static void BossWalkBCCave(void) {
+    __asm {
+        pushad
+        push 0
+        push 0
+        push 0BCh
+        push ebx
+        push 4
+        call R310Log
+        add  esp, 20
+        popad
+        push 0BCh
+        mov  eax, 066BC6Ch
+        jmp  eax
     }
 }
 
@@ -6155,6 +6303,40 @@ void InstallBossExtraCaves() {
                               static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
                 }
                 OutputDebugStringA(line);
+            }
+            // R310: BOSS walk-path probes (idle/wander -> 0x66B6FC(arg1=-1) -> 0xBC).
+            {
+                struct R310Spec {
+                    DWORD va; void* fn; const char* name;
+                    const unsigned char* want;
+                };
+                static const unsigned char wR458[5]  = { 0xE8,0x95,0x65,0x00,0x00 };
+                static const unsigned char wR4FC[5]  = { 0xE8,0xF2,0xBF,0xFF,0xFF };
+                static const unsigned char wR5AC[5]  = { 0xE8,0x4B,0x31,0x00,0x00 };
+                static const unsigned char wRBB[5]   = { 0xE8,0x08,0x7C,0xFF,0xFF };
+                static const unsigned char wRBC[5]   = { 0x68,0xBC,0x00,0x00,0x00 };
+                const R310Spec r310specs[5] = {
+                    { 0x66845D, reinterpret_cast<void*>(&BossWalk458Cave), "66845D", wR458 },
+                    { 0x6684FC, reinterpret_cast<void*>(&BossWalk4FCCave), "6684FC", wR4FC },
+                    { 0x6685AC, reinterpret_cast<void*>(&BossWalk5ACCave), "6685AC", wR5AC },
+                    { 0x66BB90, reinterpret_cast<void*>(&BossWalkBBCave), "66BB90", wRBB },
+                    { 0x66BC67, reinterpret_cast<void*>(&BossWalkBCCave), "66BC67", wRBC },
+                };
+                for (int i = 0; i < 5; ++i) {
+                    const unsigned char* q = reinterpret_cast<const unsigned char*>(r310specs[i].va);
+                    bool ok = true;
+                    for (int k = 0; k < 5; ++k) if (q[k] != r310specs[i].want[k]) ok = false;
+                    if (ok) {
+                        Memory::CodeCave(r310specs[i].fn, r310specs[i].va, 5);
+                        wsprintfA(line, "[R310] cave @%s armed first=%02X\r\n",
+                                  r310specs[i].name, static_cast<unsigned>(*q));
+                    } else {
+                        wsprintfA(line, "[R310] cave @%s MISMATCH got=%02X %02X %02X\r\n",
+                                  r310specs[i].name, static_cast<unsigned>(q[0]),
+                                  static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
+                    }
+                    OutputDebugStringA(line);
+                }
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
