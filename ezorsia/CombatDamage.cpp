@@ -3881,16 +3881,25 @@ __declspec(naked) static void BossGateE7AFCave(void) {
 // Log a read-only snapshot once per second per BOSS so the exact blocker of
 // "controlled BOSS does not chase" can be identified on-machine. Replays the
 // original cmp/jle and jumps back into the original flow.
-static unsigned long g_r303ProbeMob = 0;
-static unsigned long g_r303ProbeTick = 0;
-static unsigned long g_r303ProbeCount = 0;
+// R306: split the probe into two sites with independent throttles.
+// site 0 = @0x667CF2 (1s gate, always reached for a BOSS even when it produces
+//           zero movement fragments -> proves the cave is armed and exposes the
+//           chase AI gates);
+// site 1 = @0x667D30 (post 0x642710, only reached when movement data exists).
+// R303's absence in the r305a logs was caused by 0x667D2A skipping 0x667D30
+// whenever 0x642710 returned 0, i.e. exactly the no-chase symptom.
+static unsigned long g_r303ProbeMob[2] = { 0, 0 };
+static unsigned long g_r303ProbeTick[2] = { 0, 0 };
+static unsigned long g_r303ProbeCount[2] = { 0, 0 };
 
-static void __cdecl R303MoveProbe(DWORD mob, int moveLen, DWORD ebp) {
+static void __cdecl R306MoveProbe(DWORD mob, int moveLen, DWORD ebp, int site) {
+    if (site < 0 || site > 1) return;
     const unsigned long now = GetTickCount();
-    if (mob == g_r303ProbeMob && now - g_r303ProbeTick < 1000) return;
-    g_r303ProbeMob = mob;
-    g_r303ProbeTick = now;
-    ++g_r303ProbeCount;
+    if (mob == g_r303ProbeMob[site] && now - g_r303ProbeTick[site] < 1000) return;
+    g_r303ProbeMob[site] = mob;
+    g_r303ProbeTick[site] = now;
+    ++g_r303ProbeCount[site];
+    const char* tag = site ? "mv" : "tick";
     char line[512];
     __try {
         const DWORD* stage = reinterpret_cast<const DWORD*>(0xbebfa4);
@@ -3921,13 +3930,38 @@ static void __cdecl R303MoveProbe(DWORD mob, int moveLen, DWORD ebp) {
         const DWORD a1a0 = *reinterpret_cast<const DWORD*>(mob + 0x1a0);
         const DWORD a25c = *reinterpret_cast<const DWORD*>(mob + 0x25c);
         const DWORD a2b0 = *reinterpret_cast<const DWORD*>(mob + 0x2b0);
-        wsprintfA(line, "[R303] mv n=%lu mob=%08X tpl=%08X len=%ld dx=%ld dy=%ld since=%lu s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X arr=%08X cnt=%lu ai=%08X a18=%lu a250=%lu a38c=%lu a1a0=%08X a25c=%lu a2b0=%lu\r\n",
-                  g_r303ProbeCount, mob, tpl, moveLen, dx, dy, since, s130, a234, a240,
-                  st528, t52c, c3c0, ctl, static_cast<unsigned long>(now - ctlTick), mgr,
+        wsprintfA(line, "[R306] %s n=%lu mob=%08X tpl=%08X len=%ld dx=%ld dy=%ld since=%lu s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X arr=%08X cnt=%lu ai=%08X a18=%lu a250=%lu a38c=%lu a1a0=%08X a25c=%lu a2b0=%lu\r\n",
+                  tag, g_r303ProbeCount[site], mob, tpl, moveLen, dx, dy, since,
+                  s130, a234, a240, st528, t52c, c3c0, ctl,
+                  static_cast<unsigned long>(now - ctlTick), mgr,
                   arr108, cnt108, ai, a18, a250, a38c, a1a0, a25c, a2b0);
         OutputDebugStringA(line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        OutputDebugStringA("[R303] mv probe EXCEPTION\r\n");
+        OutputDebugStringA("[R306] mv probe EXCEPTION\r\n");
+    }
+}
+
+// R306: @0x667CF2 = `cmp eax, 0x3e8` (5 bytes), the 1s gate in the same
+// 0x6675A8 frame. Replay cmp after popad so EFLAGS are exact for the original
+// `jl 0x667e40` at 0x667CFD; resume at 0x667CF7.
+__declspec(naked) static void BossTickProbeCave(void) {
+    __asm {
+        pushad
+        mov  ecx, ebx
+        call BossCaveIsBoss
+        test eax, eax
+        je   short r306_skip
+        push 0
+        push ebp
+        push dword ptr [ebp-0x4c]
+        push ebx
+        call R306MoveProbe
+        add  esp, 16
+    r306_skip:
+        popad
+        cmp  eax, 03E8h
+        mov  eax, 0667CF7h
+        jmp  eax
     }
 }
 
@@ -3938,11 +3972,12 @@ __declspec(naked) static void BossMoveProbeCave(void) {
         call BossCaveIsBoss
         test eax, eax
         je   short r303_skip
+        push 1
         push ebp
         push dword ptr [ebp-0x4c]
         push ebx
-        call R303MoveProbe
-        add  esp, 12
+        call R306MoveProbe
+        add  esp, 16
     r303_skip:
         popad
         cmp  dword ptr [ebp-0x4c], edi
@@ -5721,6 +5756,25 @@ void InstallBossExtraCaves() {
                 }
                 OutputDebugStringA(line);
             }
+            // R306: BOSS-only 1s tick probe @0x667CF2 (5 bytes: cmp eax,0x3E8).
+            // Always reached for a BOSS in the 0x6675A8 frame, even when no
+            // movement fragments exist (the r305a blind spot).
+            static const unsigned char wCF2[5] = {
+                0x3D,0xE8,0x03,0x00,0x00
+            };
+            const unsigned char* qc = reinterpret_cast<const unsigned char*>(0x667CF2);
+            bool okc = true;
+            for (int k = 0; k < 5; ++k) if (qc[k] != wCF2[k]) okc = false;
+            if (okc) {
+                Memory::CodeCave(reinterpret_cast<void*>(&BossTickProbeCave), 0x667CF2, 5);
+                wsprintfA(line, "[R306] cave @667CF2 armed first=%02X\r\n",
+                          static_cast<unsigned>(*qc));
+            } else {
+                wsprintfA(line, "[R306] cave @667CF2 MISMATCH got=%02X %02X %02X\r\n",
+                          static_cast<unsigned>(qc[0]), static_cast<unsigned>(qc[1]),
+                          static_cast<unsigned>(qc[2]));
+            }
+            OutputDebugStringA(line);
             // R303: BOSS-only MOVE_LIFE length probe @0x667D30 (9 bytes).
             static const unsigned char wD30[9] = {
                 0x39,0x7D,0xB4,0x0F,0x8E,0x07,0x01,0x00,0x00
