@@ -4456,6 +4456,209 @@ __declspec(naked) static void BossWalkBCCave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R311: AI movement-state control gates. R310 showed the BOSS walk request
+// still fires under STUN/FREEZE (W458/W4FC/W5AC/WBB8E/WBC + server raw=-1),
+// yet the boss does not move: the AI's own per-frame state machine
+// (vtable+0x38 -> 0x9BC8B2, vtable+0x28 -> 0x9BCA2A, and 0x9BE403 called from
+// 0x66B6FC) re-checks mob+0x234/+0x240 and aborts path following. R311 extends
+// R301's read-side bypass to those 4 blocks (8 cmp sites): BOSS sees
+// +0x234/+0x240 as 0 (same policy as R301); non-BOSS replays the exact original
+// cmp and jumps back to the original jne. Nothing in CMob is written.
+static unsigned long g_r311Tick[8] = { 0 };
+static unsigned long g_r311Cnt[8] = { 0 };
+
+static int __cdecl R311Bypass(int id, DWORD mob) {
+    if (!g_bossNativeAiUnderControl || !mob) return 0;
+    if (!BossCaveIsBoss(mob)) return 0;
+    const unsigned long now = GetTickCount();
+    if (id >= 0 && id < 8 && now - g_r311Tick[id] >= 1000ul) {
+        g_r311Tick[id] = now;
+        ++g_r311Cnt[id];
+        char line[256];
+        __try {
+            const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
+            const DWORD ai = obj ? (obj - 0xc) : 0u;
+            const DWORD s248 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x248) : 0u;
+            const DWORD s480 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x480) : 0u;
+            const DWORD s4ac = ai ? *reinterpret_cast<const DWORD*>(ai + 0x4ac) : 0u;
+            const DWORD s4b0 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x4b0) : 0u;
+            const DWORD s4b4 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x4b4) : 0u;
+            wsprintfA(line,
+                "[R311] byp id=%d n=%lu mob=%08X a234=%lu a240=%lu a2b0=%lu ai=%08X s248=%lu s480=%lu s4ac=%lu s4b0=%lu s4b4=%lu\r\n",
+                id, g_r311Cnt[id], mob,
+                *reinterpret_cast<const DWORD*>(mob + 0x234),
+                *reinterpret_cast<const DWORD*>(mob + 0x240),
+                *reinterpret_cast<const DWORD*>(mob + 0x2b0),
+                ai, s248, s480, s4ac, s4b0, s4b4);
+            OutputDebugStringA(line);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            OutputDebugStringA("[R311] probe EXCEPTION\r\n");
+        }
+    }
+    return 1;
+}
+
+// @0x9BC8E5 cmp dword ptr [eax+0x234], edi (6 bytes)
+__declspec(naked) static void BossAiGate0Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 0
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow0
+        cmp  dword ptr [eax+0x234], edi
+        push 09BC8EBh
+        ret
+    r311_allow0:
+        push 09BC8F1h
+        ret
+    }
+}
+
+// @0x9BC8F1 cmp dword ptr [eax+0x240], edi (6 bytes)
+__declspec(naked) static void BossAiGate1Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 1
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow1
+        cmp  dword ptr [eax+0x240], edi
+        push 09BC8F7h
+        ret
+    r311_allow1:
+        push 09BC8FDh
+        ret
+    }
+}
+
+// @0x9BCA58 cmp dword ptr [eax+0x234], edi (6 bytes)
+__declspec(naked) static void BossAiGate2Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 2
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow2
+        cmp  dword ptr [eax+0x234], edi
+        push 09BCA5Eh
+        ret
+    r311_allow2:
+        push 09BCA60h
+        ret
+    }
+}
+
+// @0x9BCA60 cmp dword ptr [eax+0x240], edi (6 bytes)
+__declspec(naked) static void BossAiGate3Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 3
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow3
+        cmp  dword ptr [eax+0x240], edi
+        push 09BCA66h
+        ret
+    r311_allow3:
+        push 09BCA68h
+        ret
+    }
+}
+
+// @0x9BE457 cmp dword ptr [eax+0x234], ebx (6 bytes)
+__declspec(naked) static void BossAiGate4Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 4
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow4
+        cmp  dword ptr [eax+0x234], ebx
+        push 09BE45Dh
+        ret
+    r311_allow4:
+        push 09BE45Fh
+        ret
+    }
+}
+
+// @0x9BE45F cmp dword ptr [eax+0x240], ebx (6 bytes)
+__declspec(naked) static void BossAiGate5Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 5
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow5
+        cmp  dword ptr [eax+0x240], ebx
+        push 09BE465h
+        ret
+    r311_allow5:
+        push 09BE467h
+        ret
+    }
+}
+
+// @0x9BE4E9 cmp dword ptr [eax+0x234], ebx (6 bytes)
+__declspec(naked) static void BossAiGate6Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 6
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow6
+        cmp  dword ptr [eax+0x234], ebx
+        push 09BE4EFh
+        ret
+    r311_allow6:
+        push 09BE4F5h
+        ret
+    }
+}
+
+// @0x9BE4F5 cmp dword ptr [eax+0x240], ebx (6 bytes)
+__declspec(naked) static void BossAiGate7Cave(void) {
+    __asm {
+        pushad
+        push eax
+        push 7
+        call R311Bypass
+        add  esp, 8
+        test eax, eax
+        popad
+        jne  short r311_allow7
+        cmp  dword ptr [eax+0x240], ebx
+        push 09BE4FBh
+        ret
+    r311_allow7:
+        push 09BE501h
+        ret
+    }
+}
+
 // R247 diagnostic tap: COutPacket ctor 0x6EC9CE takes the opcode as arg1.
 // Every MOVE_LIFE (0xBC) packet must pass here. Logging the caller's return
 // address tells whether all 0xBC traffic comes from 0x66B6FC or whether a
@@ -6221,6 +6424,40 @@ void InstallBossExtraCaves() {
                               static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
                 }
                 OutputDebugStringA(line);
+            }
+            // R311: BOSS read-side bypass of the AI movement-state control
+            // gates (8 cmp sites in 0x9BC8B2 / 0x9BCA2A / 0x9BE403).
+            {
+                struct R311Spec {
+                    DWORD va; const char* name; void* fn;
+                };
+                const R311Spec g311[8] = {
+                    { 0x9BC8E5, "9BC8E5", reinterpret_cast<void*>(&BossAiGate0Cave) },
+                    { 0x9BC8F1, "9BC8F1", reinterpret_cast<void*>(&BossAiGate1Cave) },
+                    { 0x9BCA58, "9BCA58", reinterpret_cast<void*>(&BossAiGate2Cave) },
+                    { 0x9BCA60, "9BCA60", reinterpret_cast<void*>(&BossAiGate3Cave) },
+                    { 0x9BE457, "9BE457", reinterpret_cast<void*>(&BossAiGate4Cave) },
+                    { 0x9BE45F, "9BE45F", reinterpret_cast<void*>(&BossAiGate5Cave) },
+                    { 0x9BE4E9, "9BE4E9", reinterpret_cast<void*>(&BossAiGate6Cave) },
+                    { 0x9BE4F5, "9BE4F5", reinterpret_cast<void*>(&BossAiGate7Cave) },
+                };
+                for (int i = 0; i < 8; ++i) {
+                    const unsigned char* q = reinterpret_cast<const unsigned char*>(g311[i].va);
+                    bool ok = (q[0] == 0x39) &&
+                              (q[1] == 0xB8 || q[1] == 0x98) &&
+                              (q[2] == 0x34 || q[2] == 0x40) &&
+                              q[3] == 0x02 && q[4] == 0x00 && q[5] == 0x00;
+                    if (ok) {
+                        Memory::CodeCave(g311[i].fn, g311[i].va, 6);
+                        wsprintfA(line, "[R311] gate @%s armed first=%02X\r\n",
+                                  g311[i].name, static_cast<unsigned>(*q));
+                    } else {
+                        wsprintfA(line, "[R311] gate @%s MISMATCH got=%02X %02X %02X\r\n",
+                                  g311[i].name, static_cast<unsigned>(q[0]),
+                                  static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
+                    }
+                    OutputDebugStringA(line);
+                }
             }
             // R306: BOSS-only 1s tick probe @0x667CF2 (5 bytes: cmp eax,0x3E8).
             // Always reached for a BOSS in the 0x6675A8 frame, even when no
