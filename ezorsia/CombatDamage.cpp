@@ -3930,11 +3930,17 @@ static void __cdecl R306MoveProbe(DWORD mob, int moveLen, DWORD ebp, int site) {
         const DWORD a1a0 = *reinterpret_cast<const DWORD*>(mob + 0x1a0);
         const DWORD a25c = *reinterpret_cast<const DWORD*>(mob + 0x25c);
         const DWORD a2b0 = *reinterpret_cast<const DWORD*>(mob + 0x2b0);
-        wsprintfA(line, "[R306] %s n=%lu mob=%08X tpl=%08X len=%ld dx=%ld dy=%ld since=%lu s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X arr=%08X cnt=%lu ai=%08X a18=%lu a250=%lu a38c=%lu a1a0=%08X a25c=%lu a2b0=%lu\r\n",
+        // R307: chase pre-gate at 0x6679DA calls 0x508a95(mob+0x450, mob+0x458);
+        // nonzero result skips the whole chase block, so log both + 0x16C timer.
+        const DWORD a450 = *reinterpret_cast<const DWORD*>(mob + 0x450);
+        const DWORD a458 = *reinterpret_cast<const DWORD*>(mob + 0x458);
+        const DWORD a16c = *reinterpret_cast<const DWORD*>(mob + 0x16c);
+        wsprintfA(line, "[R306] %s n=%lu mob=%08X tpl=%08X len=%ld dx=%ld dy=%ld since=%lu s130=%08X a234=%08X a240=%08X st528=%08X t52c=%02X c3c0=%08X ctl=%08X age=%lu mgr=%08X arr=%08X cnt=%lu ai=%08X a18=%lu a250=%lu a38c=%lu a1a0=%08X a25c=%lu a2b0=%lu a450=%08X a458=%08X a16c=%lu\r\n",
                   tag, g_r303ProbeCount[site], mob, tpl, moveLen, dx, dy, since,
                   s130, a234, a240, st528, t52c, c3c0, ctl,
                   static_cast<unsigned long>(now - ctlTick), mgr,
-                  arr108, cnt108, ai, a18, a250, a38c, a1a0, a25c, a2b0);
+                  arr108, cnt108, ai, a18, a250, a38c, a1a0, a25c, a2b0,
+                  a450, a458, a16c);
         OutputDebugStringA(line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         OutputDebugStringA("[R306] mv probe EXCEPTION\r\n");
