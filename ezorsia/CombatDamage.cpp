@@ -6460,41 +6460,46 @@ void InstallBossExtraCaves() {
                 }
             }
             // R306: BOSS-only 1s tick probe @0x667CF2 (5 bytes: cmp eax,0x3E8).
-            // Always reached for a BOSS in the 0x6675A8 frame, even when no
-            // movement fragments exist (the r305a blind spot).
-            static const unsigned char wCF2[5] = {
-                0x3D,0xE8,0x03,0x00,0x00
-            };
-            const unsigned char* qc = reinterpret_cast<const unsigned char*>(0x667CF2);
-            bool okc = true;
-            for (int k = 0; k < 5; ++k) if (qc[k] != wCF2[k]) okc = false;
-            if (okc) {
-                Memory::CodeCave(reinterpret_cast<void*>(&BossTickProbeCave), 0x667CF2, 5);
-                wsprintfA(line, "[R306] cave @667CF2 armed first=%02X\r\n",
-                          static_cast<unsigned>(*qc));
-            } else {
-                wsprintfA(line, "[R306] cave @667CF2 MISMATCH got=%02X %02X %02X\r\n",
-                          static_cast<unsigned>(qc[0]), static_cast<unsigned>(qc[1]),
-                          static_cast<unsigned>(qc[2]));
+            // R312: diagnostic-only probes are disabled to keep the native code
+            // surface minimal while chasing the 鱼王/雷卡 hang.
+            static const bool kR312Probes = false;
+            if (kR312Probes) {
+                static const unsigned char wCF2[5] = {
+                    0x3D,0xE8,0x03,0x00,0x00
+                };
+                const unsigned char* qc = reinterpret_cast<const unsigned char*>(0x667CF2);
+                bool okc = true;
+                for (int k = 0; k < 5; ++k) if (qc[k] != wCF2[k]) okc = false;
+                if (okc) {
+                    Memory::CodeCave(reinterpret_cast<void*>(&BossTickProbeCave), 0x667CF2, 5);
+                    wsprintfA(line, "[R306] cave @667CF2 armed first=%02X\r\n",
+                              static_cast<unsigned>(*qc));
+                } else {
+                    wsprintfA(line, "[R306] cave @667CF2 MISMATCH got=%02X %02X %02X\r\n",
+                              static_cast<unsigned>(qc[0]), static_cast<unsigned>(qc[1]),
+                              static_cast<unsigned>(qc[2]));
+                }
+                OutputDebugStringA(line);
             }
-            OutputDebugStringA(line);
-            // R303: BOSS-only MOVE_LIFE length probe @0x667D30 (9 bytes).
-            static const unsigned char wD30[9] = {
-                0x39,0x7D,0xB4,0x0F,0x8E,0x07,0x01,0x00,0x00
-            };
-            const unsigned char* qd = reinterpret_cast<const unsigned char*>(0x667D30);
-            bool okd = true;
-            for (int k = 0; k < 9; ++k) if (qd[k] != wD30[k]) okd = false;
-            if (okd) {
-                Memory::CodeCave(reinterpret_cast<void*>(&BossMoveProbeCave), 0x667D30, 9);
-                wsprintfA(line, "[R303] cave @667D30 armed first=%02X\r\n",
-                          static_cast<unsigned>(*qd));
-            } else {
-                wsprintfA(line, "[R303] cave @667D30 MISMATCH got=%02X %02X %02X\r\n",
-                          static_cast<unsigned>(qd[0]), static_cast<unsigned>(qd[1]),
-                          static_cast<unsigned>(qd[2]));
+            if (kR312Probes) {
+                // R303: BOSS-only MOVE_LIFE length probe @0x667D30 (9 bytes).
+                static const unsigned char wD30[9] = {
+                    0x39,0x7D,0xB4,0x0F,0x8E,0x07,0x01,0x00,0x00
+                };
+                const unsigned char* qd = reinterpret_cast<const unsigned char*>(0x667D30);
+                bool okd = true;
+                for (int k = 0; k < 9; ++k) if (qd[k] != wD30[k]) okd = false;
+                if (okd) {
+                    Memory::CodeCave(reinterpret_cast<void*>(&BossMoveProbeCave), 0x667D30, 9);
+                    wsprintfA(line, "[R303] cave @667D30 armed first=%02X\r\n",
+                              static_cast<unsigned>(*qd));
+                } else {
+                    wsprintfA(line, "[R303] cave @667D30 MISMATCH got=%02X %02X %02X\r\n",
+                              static_cast<unsigned>(qd[0]), static_cast<unsigned>(qd[1]),
+                              static_cast<unsigned>(qd[2]));
+                }
+                OutputDebugStringA(line);
             }
-            OutputDebugStringA(line);
             // R309: deep chase-path probes + BOSS-only a250 gate bypass.
             struct R309Spec {
                 DWORD va; int len; void* fn; const char* name;
@@ -6512,21 +6517,18 @@ void InstallBossExtraCaves() {
             static const unsigned char wE5B9[5] = { 0xE8,0x59,0xBF,0xFF,0xFF };
             static const unsigned char wE62C[5] = { 0xE8,0x31,0xCF,0xFF,0xFF };
             static const unsigned char wB565[5] = { 0xE8,0xB8,0x83,0xFF,0xFF };
-            const R309Spec r309specs[12] = {
+            // R312: r311a hung (Application Hang) on 鱼王/雷卡 at the first tick
+            // that reached the chase tree 0x66E38D.. (previously never entered
+            // because focus/a250 blocked it). Every cave installed inside that
+            // tree is diagnostic-only, so R312 removes them and leaves the
+            // whole chase branch byte-for-byte native again. Only the three
+            // pre-chase taps (0x6679DA/0x6679F1/0x667A04) stay.
+            const R309Spec r309specs[3] = {
                 { 0x6679DA, 5, reinterpret_cast<void*>(&BossGate450Cave), "6679DA", w450 },
                 { 0x6679F1, 5, reinterpret_cast<void*>(&BossGate569Cave), "6679F1", w569 },
                 { 0x667A04, 5, reinterpret_cast<void*>(&BossChaseEnterCave), "667A04", wE32D },
-                { 0x66E380, 7, reinterpret_cast<void*>(&BossChase250Cave), "66E380", wE380 },
-                { 0x66E38D, 6, reinterpret_cast<void*>(&BossChaseEntryCave), "66E38D", wE38D },
-                { 0x66E3DC, 5, reinterpret_cast<void*>(&BossFocusCheckCave), "66E3DC", wE3DC },
-                { 0x66E401, 5, reinterpret_cast<void*>(&BossFindTargetCave), "66E401", wE401 },
-                { 0x66E41C, 5, reinterpret_cast<void*>(&BossPick1Cave), "66E41C", wE41C },
-                { 0x66E555, 5, reinterpret_cast<void*>(&BossPick2Cave), "66E555", wE555 },
-                { 0x66E5B9, 5, reinterpret_cast<void*>(&BossPick0Cave), "66E5B9", wE5B9 },
-                { 0x66E62C, 5, reinterpret_cast<void*>(&BossMoveExecCave), "66E62C", wE62C },
-                { 0x66B565, 5, reinterpret_cast<void*>(&BossMoveGateCave), "66B565", wB565 },
             };
-            for (int i = 0; i < 12; ++i) {
+            for (int i = 0; i < 3; ++i) {
                 const unsigned char* q = reinterpret_cast<const unsigned char*>(r309specs[i].va);
                 bool ok = true;
                 for (int k = 0; k < r309specs[i].len; ++k) if (q[k] != r309specs[i].want[k]) ok = false;
@@ -6541,8 +6543,8 @@ void InstallBossExtraCaves() {
                 }
                 OutputDebugStringA(line);
             }
-            // R310: BOSS walk-path probes (idle/wander -> 0x66B6FC(arg1=-1) -> 0xBC).
-            {
+            // R312: walk-path probes disabled as well (diagnostic-only).
+            if (kR312Probes) {
                 struct R310Spec {
                     DWORD va; void* fn; const char* name;
                     const unsigned char* want;
