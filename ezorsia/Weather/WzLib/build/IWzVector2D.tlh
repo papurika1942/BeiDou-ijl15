@@ -1,0 +1,209 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (5e626129).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzVector2D.tlh
+//
+// C++ source equivalent of Win32 type library IWzVector2D.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+enum VECTOR2D_MOVE : int;
+struct __declspec(uuid("f28bd1ed-3deb-4f92-9eec-10ef5a1c3fb4"))
+/* interface */ IWzVector2D;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzVector2D, __uuidof(IWzVector2D));
+
+//
+// Type library items
+//
+
+enum VECTOR2D_MOVE : int
+{
+    VM_FOREVER = 268435456
+};
+
+struct __declspec(uuid("f28bd1ed-3deb-4f92-9eec-10ef5a1c3fb4"))
+IWzVector2D : IWzShape2D
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetcurrentTime,put=PutcurrentTime))
+    int currentTime;
+    __declspec(property(get=Getorigin,put=Putorigin))
+    _variant_t origin;
+    __declspec(property(get=Getrx,put=Putrx))
+    int rx;
+    __declspec(property(get=Getry,put=Putry))
+    int ry;
+    __declspec(property(get=Geta))
+    double a;
+    __declspec(property(get=Getra,put=Putra))
+    double ra;
+    __declspec(property(get=GetflipX,put=PutflipX))
+    int flipX;
+    __declspec(property(get=GetlooseLevel,put=PutlooseLevel))
+    unsigned int looseLevel;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    int GetcurrentTime ( );
+    void PutcurrentTime (
+        int pnTime );
+    _variant_t Getorigin ( );
+    void Putorigin (
+        const _variant_t & pvOrigin );
+    int Getrx ( );
+    void Putrx (
+        int pVal );
+    int Getry ( );
+    void Putry (
+        int pVal );
+    double Geta ( );
+    double Getra ( );
+    void Putra (
+        double pVal );
+    int GetflipX ( );
+    void PutflipX (
+        int pVal );
+    HRESULT _GetSnapshot (
+        int * px,
+        int * py,
+        int * prx,
+        int * pry,
+        int * pxOrg,
+        int * pyOrg,
+        double * pa,
+        double * paOrg,
+        const _variant_t & vTime = vtMissing );
+    HRESULT RelMove (
+        int nX,
+        int nY,
+        const _variant_t & nTime = vtMissing,
+        const _variant_t & nType = vtMissing );
+    HRESULT RelOffset (
+        int nDX,
+        int nDY,
+        const _variant_t & nTime = vtMissing,
+        const _variant_t & nType = vtMissing );
+    HRESULT Ratio (
+        struct IWzVector2D * pOrigin,
+        int nOriginWidth,
+        int nOriginHeight,
+        int nScaleWidth,
+        int nScaleHeight );
+    HRESULT WrapClip (
+        const _variant_t & pOrigin,
+        int nWrapLeft,
+        int nWrapTop,
+        unsigned int uWrapWidth,
+        unsigned int uWrapHeight,
+        const _variant_t & bClip = vtMissing );
+    HRESULT Rotate (
+        double dAngleAmount,
+        const _variant_t & nTime = vtMissing );
+    unsigned int GetlooseLevel ( );
+    void PutlooseLevel (
+        unsigned int puLevel );
+    HRESULT Fly (
+        VARIANT * aVar,
+        int nArgs );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_currentTime (
+        /*[out,retval]*/ int * pnTime ) = 0;
+      virtual HRESULT __stdcall put_currentTime (
+        /*[in]*/ int pnTime ) = 0;
+      virtual HRESULT __stdcall get_origin (
+        /*[out,retval]*/ VARIANT * pvOrigin ) = 0;
+      virtual HRESULT __stdcall put_origin (
+        /*[in]*/ VARIANT pvOrigin ) = 0;
+      virtual HRESULT __stdcall get_rx (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_rx (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_ry (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_ry (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_a (
+        /*[out,retval]*/ double * pVal ) = 0;
+      virtual HRESULT __stdcall get_ra (
+        /*[out,retval]*/ double * pVal ) = 0;
+      virtual HRESULT __stdcall put_ra (
+        /*[in]*/ double pVal ) = 0;
+      virtual HRESULT __stdcall get_flipX (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_flipX (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall raw__GetSnapshot (
+        /*[out]*/ int * px,
+        /*[out]*/ int * py,
+        /*[out]*/ int * prx,
+        /*[out]*/ int * pry,
+        /*[out]*/ int * pxOrg,
+        /*[out]*/ int * pyOrg,
+        /*[out]*/ double * pa,
+        /*[out]*/ double * paOrg,
+        /*[in]*/ VARIANT vTime = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_RelMove (
+        /*[in]*/ int nX,
+        /*[in]*/ int nY,
+        /*[in]*/ VARIANT nTime = vtMissing,
+        /*[in]*/ VARIANT nType = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_RelOffset (
+        /*[in]*/ int nDX,
+        /*[in]*/ int nDY,
+        /*[in]*/ VARIANT nTime = vtMissing,
+        /*[in]*/ VARIANT nType = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_Ratio (
+        /*[in]*/ struct IWzVector2D * pOrigin,
+        /*[in]*/ int nOriginWidth,
+        /*[in]*/ int nOriginHeight,
+        /*[in]*/ int nScaleWidth,
+        /*[in]*/ int nScaleHeight ) = 0;
+      virtual HRESULT __stdcall raw_WrapClip (
+        /*[in]*/ VARIANT pOrigin,
+        /*[in]*/ int nWrapLeft,
+        /*[in]*/ int nWrapTop,
+        /*[in]*/ unsigned int uWrapWidth,
+        /*[in]*/ unsigned int uWrapHeight,
+        /*[in]*/ VARIANT bClip = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_Rotate (
+        /*[in]*/ double dAngleAmount,
+        /*[in]*/ VARIANT nTime = vtMissing ) = 0;
+      virtual HRESULT __stdcall get_looseLevel (
+        /*[out,retval]*/ unsigned int * puLevel ) = 0;
+      virtual HRESULT __stdcall put_looseLevel (
+        /*[in]*/ unsigned int puLevel ) = 0;
+      virtual HRESULT __stdcall raw_Fly (
+        /*[in]*/ VARIANT * aVar,
+        /*[in]*/ int nArgs ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzVector2D.tli"
+
+#pragma pack(pop)

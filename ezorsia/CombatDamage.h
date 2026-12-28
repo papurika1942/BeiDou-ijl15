@@ -94,4 +94,47 @@ bool Install(bool enableProbe = true, int probeBudget = 40, int siteMask = 1,
              int assassinPreBypass = 0, int assassinBonus = 0,
              int skillBufProbe = 0, int assassinGuard = 0);
 
+// CPI 7B.3 / 7B.4 (R217 22:19). Call BEFORE Install(); both default to the
+// byte-for-byte baseline so an untouched config.ini changes nothing.
+//
+//   SetMistBoxCheck(1): poison-mist bonus now requires the hit mob to stand
+//     inside that mist's box. Mob pointer comes from the entry caves
+//     ([ebp+0x18] - 0x1A0) and the box from SPAWN_MIST +0x20..0x2F. An unknown
+//     mob / unfilled box withholds the bonus (never adds it blindly).
+//
+//   SetBossLocalMode(mode): 0 off / 1 = x(1+boss%/100) (== broadcast value)
+//     / 2 = x(1+boss%/100)x(1+growth%/100) (== the HP the mob actually loses).
+//     Boss identity = decoded CMobTemplate id vs kBossMobIds (server WZ
+//     info/boss=1, 861 ids) -> no spawn-packet tail required.
+void SetMistBoxCheck(int on);
+void SetBossLocalMode(int mode);
+// 12-14 B1: enable the per-mob defense-buff multiplier (1+pct/10000). Must be
+// turned on in lockstep with server debuff_pct_client_applied=true. Off (0) is
+// a strict no-op. pct is cached from APPLY_MONSTER_STATUS by oid.
+void SetDebuffPctClient(int on);
+
+// R243 D-line: controlled BOSS action intent. on=0 leaves 0x6685A8 native
+// (byte-for-byte); on=1 verifies the nine original bytes before arming one
+// cave there. The cave only substitutes CMob+0x3C8 (already decided at
+// 0x6684BD) for the hardcoded -1 when the mob is a known BOSS and +0x528 is
+// still nonzero. Never writes +0x528 and never redirects 0x6720C3/0x68AD7F.
+bool InstallMobAttackIntent(int on);
+// R243e diag switches: genFallback!=0 re-enables the 0x668AAD fallback call;
+// bcTap!=0 re-arms the 0x6EC9CE COutPacket ctor tap. Both default 0.
+// R251: nativePick!=0 replays 0x66E7AF/0x66A517(type 3) inside 0x6685A8.
+// R254: allowNoState!=0 lets the hook run when CMob+0x528==0 (12-20 runs were
+// controlled by the server yet +0x528==0; still gated to known BOSS templates).
+void SetBossAttackIntentOpts(int genFallback, int bcTap, int nativePick, int forceRaw, int allowNoState, int probeModes, int gate234, int calm, int rejectBadArg3, int gate240);
+// R273: unified 5s cadence + FREEZE animation skip + phoenix element weakness remap.
+void SetBossExtraOpts(int unifiedCd, int freezeAnimFix, int freezeAnimType,
+                      int phoenixWeakFix, int phoenixSlotFire, int phoenixSlotIce,
+                      int phoenixStickyFix, int phoenixStickyMs, int phoenixFireMs,
+                      int actionUnstickMs, int freezeVisualSkip,
+                      int freezeEffectSkip, int freezePoseClear,
+                      int statusAnimGate, int idleAnimFix, int nativeAtkGate,
+                      int fxDedupe, int fxDedupeMs,
+                      int freezeTintHold, int freezeTintHoldMs,
+                      int nativeAiUnderControl);
+void InstallBossExtraCaves();
+
 } // namespace CombatDamage

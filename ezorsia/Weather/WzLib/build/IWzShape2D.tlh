@@ -1,0 +1,153 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (c986784c).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzShape2D.tlh
+//
+// C++ source equivalent of Win32 type library IWzShape2D.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("4cfb57c7-e3ea-b340-ac98-4b2750e3642a"))
+/* interface */ IWzShape2D;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzShape2D, __uuidof(IWzShape2D));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("4cfb57c7-e3ea-b340-ac98-4b2750e3642a"))
+IWzShape2D : IWzSerialize
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getitem))
+    _variant_t item[];
+    __declspec(property(get=Get_NewEnum))
+    IUnknownPtr _NewEnum;
+    __declspec(property(get=Getcount))
+    unsigned int count;
+    __declspec(property(get=Getx,put=Putx))
+    int x;
+    __declspec(property(get=Gety,put=Puty))
+    int y;
+    __declspec(property(get=Getx2,put=Putx2))
+    int x2;
+    __declspec(property(get=Gety2,put=Puty2))
+    int y2;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    _variant_t Getitem (
+        const _variant_t & vIndex = vtMissing );
+    IUnknownPtr Get_NewEnum ( );
+    unsigned int Getcount ( );
+    int Getx ( );
+    void Putx (
+        int pVal );
+    int Gety ( );
+    void Puty (
+        int pVal );
+    int Getx2 ( );
+    void Putx2 (
+        int pVal );
+    int Gety2 ( );
+    void Puty2 (
+        int pVal );
+    HRESULT Move (
+        int nX,
+        int nY );
+    HRESULT Offset (
+        int nDX,
+        int nDY );
+    HRESULT Scale (
+        int nXMul,
+        int nXDiv,
+        int nYMul,
+        int nYDiv,
+        int nXOrg,
+        int nYOrg );
+    HRESULT Insert (
+        const _variant_t & vIndexOrShape,
+        const _variant_t & vShape = vtMissing );
+    _variant_t Remove (
+        const _variant_t & vIndex );
+    HRESULT Init (
+        int nX,
+        int nY );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_item (
+        /*[in]*/ VARIANT vIndex,
+        /*[out,retval]*/ VARIANT * pvValue ) = 0;
+      virtual HRESULT __stdcall get__NewEnum (
+        /*[out,retval]*/ IUnknown * * pVal ) = 0;
+      virtual HRESULT __stdcall get_count (
+        /*[out,retval]*/ unsigned int * pVal ) = 0;
+      virtual HRESULT __stdcall get_x (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_x (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_y (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_y (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_x2 (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_x2 (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall get_y2 (
+        /*[out,retval]*/ int * pVal ) = 0;
+      virtual HRESULT __stdcall put_y2 (
+        /*[in]*/ int pVal ) = 0;
+      virtual HRESULT __stdcall raw_Move (
+        /*[in]*/ int nX,
+        /*[in]*/ int nY ) = 0;
+      virtual HRESULT __stdcall raw_Offset (
+        /*[in]*/ int nDX,
+        /*[in]*/ int nDY ) = 0;
+      virtual HRESULT __stdcall raw_Scale (
+        /*[in]*/ int nXMul,
+        /*[in]*/ int nXDiv,
+        /*[in]*/ int nYMul,
+        /*[in]*/ int nYDiv,
+        /*[in]*/ int nXOrg,
+        /*[in]*/ int nYOrg ) = 0;
+      virtual HRESULT __stdcall raw_Insert (
+        /*[in]*/ VARIANT vIndexOrShape,
+        /*[in]*/ VARIANT vShape = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_Remove (
+        /*[in]*/ VARIANT vIndex,
+        /*[out,retval]*/ VARIANT * pvRemoved ) = 0;
+      virtual HRESULT __stdcall raw_Init (
+        /*[in]*/ int nX,
+        /*[in]*/ int nY ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzShape2D.tli"
+
+#pragma pack(pop)

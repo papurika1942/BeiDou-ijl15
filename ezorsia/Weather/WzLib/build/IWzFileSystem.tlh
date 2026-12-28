@@ -1,0 +1,56 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (58c1e4bc).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzFileSystem.tlh
+//
+// C++ source equivalent of Win32 type library IWzFileSystem.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("352d8655-51e4-4668-8ce4-0866e2b6a5b5"))
+/* interface */ IWzFileSystem;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzFileSystem, __uuidof(IWzFileSystem));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("352d8655-51e4-4668-8ce4-0866e2b6a5b5"))
+IWzFileSystem : IWzWritableNameSpace
+{
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT Init (
+        _bstr_t sPath );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_Init (
+        /*[in]*/ BSTR sPath ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzFileSystem.tli"
+
+#pragma pack(pop)

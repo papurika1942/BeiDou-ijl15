@@ -1,0 +1,31 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (0d431acf).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzWritableNameSpace.tli
+//
+// Wrapper implementations for Win32 type library IWzWritableNameSpace.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzWritableNameSpace wrapper method implementations
+//
+
+inline IWzNameSpacePtr IWzWritableNameSpace::CreateChildNameSpace ( _bstr_t sName ) {
+    struct IWzNameSpace * _result = 0;
+    HRESULT _hr = raw_CreateChildNameSpace(sName, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzNameSpacePtr(_result, false);
+}
+
+inline HRESULT IWzWritableNameSpace::AddObject ( _bstr_t sName, const _variant_t & vObj, VARIANT * pvObj ) {
+    HRESULT _hr = raw_AddObject(sName, vObj, pvObj);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzWritableNameSpace::Unlink ( _bstr_t sName ) {
+    HRESULT _hr = raw_Unlink(sName);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}

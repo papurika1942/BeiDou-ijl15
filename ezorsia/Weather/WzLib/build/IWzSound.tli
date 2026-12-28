@@ -1,0 +1,155 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (5474ec2e).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSound.tli
+//
+// Wrapper implementations for Win32 type library IWzSound.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzSound wrapper method implementations
+//
+
+inline HRESULT IWzSound::GlobalInit ( const _variant_t & vHwnd, const _variant_t & nChannels, const _variant_t & nSampleRate, const _variant_t & nBitsPerSample ) {
+    HRESULT _hr = raw_GlobalInit(vHwnd, nChannels, nSampleRate, nBitsPerSample);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzSound::GlobalClose ( ) {
+    HRESULT _hr = raw_GlobalClose();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzSound::GlobalSetBuffer ( unsigned int uBufferSize, unsigned int uMinStream ) {
+    HRESULT _hr = raw_GlobalSetBuffer(uBufferSize, uMinStream);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline int IWzSound::GetglobalVolume ( ) {
+    int _result = 0;
+    HRESULT _hr = get_globalVolume(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzSound::PutglobalVolume ( int __MIDL__IWzSound0000 ) {
+    HRESULT _hr = put_globalVolume(__MIDL__IWzSound0000);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline IEnumVARIANTPtr IWzSound::GetallSoundStates ( ) {
+    struct IEnumVARIANT * _result = 0;
+    HRESULT _hr = get_allSoundStates(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IEnumVARIANTPtr(_result, false);
+}
+
+inline int IWzSound::GetglobalFocus ( ) {
+    int _result = 0;
+    HRESULT _hr = get_globalFocus(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzSound::PutglobalFocus ( int __MIDL__IWzSound0003 ) {
+    HRESULT _hr = put_globalFocus(__MIDL__IWzSound0003);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline IWzSoundStatePtr IWzSound::Play ( const _variant_t & nRepeat, const _variant_t & vRet ) {
+    struct IWzSoundState * _result = 0;
+    HRESULT _hr = raw_Play(nRepeat, vRet, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzSoundStatePtr(_result, false);
+}
+
+inline int IWzSound::Getlength ( ) {
+    int _result = 0;
+    HRESULT _hr = get_length(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline _bstr_t IWzSound::Gettype ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_type(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline unsigned int IWzSound::GetSourceBuffer ( unsigned char * * pSource ) {
+    unsigned int _result = 0;
+    HRESULT _hr = raw_GetSourceBuffer(pSource, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+//
+// interface IWzSoundState wrapper method implementations
+//
+
+inline IWzSoundPtr IWzSoundState::GetparentSound ( ) {
+    struct IWzSound * _result = 0;
+    HRESULT _hr = get_parentSound(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzSoundPtr(_result, false);
+}
+
+inline int IWzSoundState::Getplaying ( ) {
+    int _result = 0;
+    HRESULT _hr = get_playing(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzSoundState::Putplaying ( int pnPlaying ) {
+    HRESULT _hr = put_playing(pnPlaying);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline _variant_t IWzSoundState::Getchain ( ) {
+    VARIANT _result;
+    VariantInit(&_result);
+    HRESULT _hr = get_chain(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _variant_t(_result, false);
+}
+
+inline void IWzSoundState::Putchain ( const _variant_t & pvChain ) {
+    HRESULT _hr = put_chain(pvChain);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline int IWzSoundState::GetchainValue ( ) {
+    int _result = 0;
+    HRESULT _hr = get_chainValue(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzSoundState::PutchainValue ( int pVal ) {
+    HRESULT _hr = put_chainValue(pVal);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline int IWzSoundState::Getvolume ( ) {
+    int _result = 0;
+    HRESULT _hr = get_volume(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzSoundState::Putvolume ( int pVal ) {
+    HRESULT _hr = put_volume(pVal);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline HRESULT IWzSoundState::MoveVolume ( int nDiff, int nDelay ) {
+    HRESULT _hr = raw_MoveVolume(nDiff, nDelay);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}

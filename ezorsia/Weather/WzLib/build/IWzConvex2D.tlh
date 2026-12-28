@@ -1,0 +1,36 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (278de19f).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzConvex2D.tlh
+//
+// C++ source equivalent of Win32 type library IWzConvex2D.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("864e03be-8312-4391-b9e8-ee20ee32fb4e"))
+/* interface */ IWzConvex2D;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzConvex2D, __uuidof(IWzConvex2D));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("864e03be-8312-4391-b9e8-ee20ee32fb4e"))
+IWzConvex2D : IWzShape2D
+{};
+
+#pragma pack(pop)

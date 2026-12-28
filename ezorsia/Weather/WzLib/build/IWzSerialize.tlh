@@ -1,0 +1,66 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (80bf25e4).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSerialize.tlh
+//
+// C++ source equivalent of Win32 type library IWzSerialize.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+struct __declspec(uuid("01110bc6-d843-4ff1-918c-9cf64632fb15"))
+/* interface */ IWzSerialize;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzSerialize, __uuidof(IWzSerialize));
+
+//
+// Type library items
+//
+
+struct __declspec(uuid("01110bc6-d843-4ff1-918c-9cf64632fb15"))
+IWzSerialize : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetpersistentUOL))
+    _bstr_t persistentUOL;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    _bstr_t GetpersistentUOL ( );
+    HRESULT Serialize (
+        struct IWzArchive * pArchive );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_persistentUOL (
+        /*[out,retval]*/ BSTR * pVal ) = 0;
+      virtual HRESULT __stdcall raw_Serialize (
+        /*[in]*/ struct IWzArchive * pArchive ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSerialize.tli"
+
+#pragma pack(pop)

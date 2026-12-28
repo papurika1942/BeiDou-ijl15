@@ -1,0 +1,25 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (80bf25e4).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzSerialize.tli
+//
+// Wrapper implementations for Win32 type library IWzSerialize.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzSerialize wrapper method implementations
+//
+
+inline _bstr_t IWzSerialize::GetpersistentUOL ( ) {
+    BSTR _result = 0;
+    HRESULT _hr = get_persistentUOL(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _bstr_t(_result, false);
+}
+
+inline HRESULT IWzSerialize::Serialize ( struct IWzArchive * pArchive ) {
+    HRESULT _hr = raw_Serialize(pArchive);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}

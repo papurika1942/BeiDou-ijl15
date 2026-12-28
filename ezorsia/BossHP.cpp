@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "BossHP.h"
+#include "CombatHooks.h"   // Scheme S: clear the oid->isBoss table on field dispose
 
 const DWORD dw_TSingleton_CUIMiniMap___ms_pInstance = 0x00BED788;
 const DWORD dwCField__ShowMobHpTag = 0x005336CA;
@@ -10,6 +11,13 @@ const DWORD dwCUIToolTip__ClearToolTip = 0x008E6E23;
 const DWORD dwCUIToolTip__DisposeToolTip = 0x008E6BA3; // CUIToolTip::~CUIToolTip
 const DWORD dwCUIToolTip__CreateToolTip = 0x008E49B5; // CUIToolTip::CUIToolTip
 const DWORD dwCUserLocal__Update = 0x0094A144;
+
+// R141: the authoritative CUserLocal object, captured every frame from the
+// Update this-pointer. The weather ground effects (puddle footsteps / splashes)
+// need the live player position; the WAND_EXT global 0xBEBF98 was proven dead on
+// this client (R134/R135 read garbage (0,1)), so this hook is the only reliable
+// source. Defined here, consumed by Weather/weather.cpp via extern.
+void* g_pLiveUserLocal = nullptr;
 
 char BossHP::aBossHpUIToolTip[1304];
 double BossHP::dBossHpPercentage = 0;
@@ -54,6 +62,7 @@ void BossHP::HookUpdate() {
 
 	UserLocal__Update_type Hook = [](void* pThis, void* edx) -> void
 	{
+		g_pLiveUserLocal = pThis;   // R141: weather reads this for the player's standing point
 		_UserLocal__Update(pThis, edx);
 		DrawBossHpNumberIfNeed();
 	};
@@ -96,6 +105,8 @@ void BossHP::HookDisposeField() {
 	Field__Dispose_Type Hook = [](void* pThis, void* edx) -> void
 	{
 		DisposeBossHpNumber();
+		CombatHooks::BossIdentity::Clear();   // Scheme S: stale oids after map change
+		CombatHooks::MistCache::Clear();       // mist objects are field-scoped
 		_Field__Dispose(pThis, edx);
 	};
 	Memory::SetHook(true, reinterpret_cast<void**>(&_Field__Dispose), Hook);

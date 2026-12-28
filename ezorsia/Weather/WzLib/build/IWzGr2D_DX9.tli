@@ -1,0 +1,221 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (4d329c95).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzGr2D_DX9.tli
+//
+// Wrapper implementations for Win32 type library IWzGr2D_DX9.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+
+//
+// interface IWzGr2D_DX9 wrapper method implementations
+//
+
+inline HRESULT IWzGr2D_DX9::Initialize ( unsigned int uWidth, unsigned int uHeight, const _variant_t & vHwnd, const _variant_t & vBPP, const _variant_t & vRefreshRate ) {
+    HRESULT _hr = raw_Initialize(uWidth, uHeight, vHwnd, vBPP, vRefreshRate);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::Uninitialize ( ) {
+    HRESULT _hr = raw_Uninitialize();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline int IWzGr2D_DX9::GetnextRenderTime ( ) {
+    int _result = 0;
+    HRESULT _hr = get_nextRenderTime(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline HRESULT IWzGr2D_DX9::UpdateCurrentTime ( int tTime ) {
+    HRESULT _hr = raw_UpdateCurrentTime(tTime);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::RenderFrame ( ) {
+    HRESULT _hr = raw_RenderFrame();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::SetFrameSkip ( ) {
+    HRESULT _hr = raw_SetFrameSkip();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::ToggleFpsPanel ( ) {
+    HRESULT _hr = raw_ToggleFpsPanel();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::DisableFpsPanel ( ) {
+    HRESULT _hr = raw_DisableFpsPanel();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline unsigned int IWzGr2D_DX9::Getwidth ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_width(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzGr2D_DX9::Getheight ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_height(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline HRESULT IWzGr2D_DX9::screenResolution ( unsigned int uWidth, unsigned int uHeight ) {
+    HRESULT _hr = raw_screenResolution(uWidth, uHeight);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline unsigned int IWzGr2D_DX9::Getbpp ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_bpp(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzGr2D_DX9::GetrefreshRate ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_refreshRate(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline unsigned int IWzGr2D_DX9::Getfps100 ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_fps100(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzGr2D_DX9::GetcurrentTime ( ) {
+    int _result = 0;
+    HRESULT _hr = get_currentTime(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline int IWzGr2D_DX9::GetfullScreen ( ) {
+    int _result = 0;
+    HRESULT _hr = get_fullScreen(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzGr2D_DX9::PutfullScreen ( int pnFullScreen ) {
+    HRESULT _hr = put_fullScreen(pnFullScreen);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline unsigned int IWzGr2D_DX9::GetbackColor ( ) {
+    unsigned int _result = 0;
+    HRESULT _hr = get_backColor(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzGr2D_DX9::PutbackColor ( unsigned int puColor ) {
+    HRESULT _hr = put_backColor(puColor);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}
+
+inline IWzVector2DPtr IWzGr2D_DX9::GetredTone ( ) {
+    struct IWzVector2D * _result = 0;
+    HRESULT _hr = get_redTone(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzVector2DPtr(_result, false);
+}
+
+inline IWzVector2DPtr IWzGr2D_DX9::GetgreenBlueTone ( ) {
+    struct IWzVector2D * _result = 0;
+    HRESULT _hr = get_greenBlueTone(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzVector2DPtr(_result, false);
+}
+
+inline IWzVector2DPtr IWzGr2D_DX9::Getcenter ( ) {
+    struct IWzVector2D * _result = 0;
+    HRESULT _hr = get_center(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzVector2DPtr(_result, false);
+}
+
+inline HRESULT IWzGr2D_DX9::GetSnapshot ( const _variant_t & pvBuffer, unsigned int uBufferSize, int x, int y ) {
+    HRESULT _hr = raw_GetSnapshot(pvBuffer, uBufferSize, x, y);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline IWzGr2DLayer_DX9Ptr IWzGr2D_DX9::CreateLayer ( int nLeft, int nTop, unsigned int uWidth, unsigned int uHeight, int nZ, const _variant_t & vCanvas, const _variant_t & dwFilter ) {
+    struct IWzGr2DLayer_DX9 * _result = 0;
+    HRESULT _hr = raw_CreateLayer(nLeft, nTop, uWidth, uHeight, nZ, vCanvas, dwFilter, &_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return IWzGr2DLayer_DX9Ptr(_result, false);
+}
+
+inline HRESULT IWzGr2D_DX9::AdjustCenter ( int nAdjustCenterX, int nAdjustCenterY ) {
+    HRESULT _hr = raw_AdjustCenter(nAdjustCenterX, nAdjustCenterY);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::TakeScreenShot ( _bstr_t sFileName, int nFileFormat ) {
+    HRESULT _hr = raw_TakeScreenShot(sFileName, nFileFormat);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::SetVideoMode ( int bMode ) {
+    HRESULT _hr = raw_SetVideoMode(bMode);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::SetVideoPath ( _bstr_t sPath, int unk1, int unk2 ) {
+    HRESULT _hr = raw_SetVideoPath(sPath, unk1, unk2);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::PlayVideo ( ) {
+    HRESULT _hr = raw_PlayVideo();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::PauseVideo ( int nPause ) {
+    HRESULT _hr = raw_PauseVideo(nPause);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline HRESULT IWzGr2D_DX9::StopVideo ( ) {
+    HRESULT _hr = raw_StopVideo();
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _hr;
+}
+
+inline int IWzGr2D_DX9::GetvideoStatus ( ) {
+    int _result = 0;
+    HRESULT _hr = get_videoStatus(&_result);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+    return _result;
+}
+
+inline void IWzGr2D_DX9::PutvideoVolume ( int _arg1 ) {
+    HRESULT _hr = put_videoVolume(_arg1);
+    if (FAILED(_hr)) _com_issue_errorex(_hr, this, __uuidof(this));
+}

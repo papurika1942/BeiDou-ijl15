@@ -6,5 +6,5 @@
 #define FUSION_CAVE_TIER 42
 #endif
 #ifndef FUSION_CHARGE
-#define FUSION_CHARGE 0
+#define FUSION_CHARGE 1
 #endif

@@ -1,0 +1,544 @@
+﻿// Created by Microsoft (R) C/C++ Compiler Version 14.44.35230.0 (6049a795).
+//
+// D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzCanvas.tlh
+//
+// C++ source equivalent of Win32 type library IWzCanvas.tlb
+// compiler-generated file - DO NOT EDIT!
+
+#pragma once
+#pragma pack(push, 8)
+
+#include <comdef.h>
+
+//
+// Forward references and typedefs
+//
+
+struct __declspec(uuid("d15c6042-5770-4007-8608-ebf3a1ed8083"))
+/* LIBID */ __WzLib;
+enum CANVAS_ALPHATYPE : int;
+enum CANVAS_LEVELMAP : int;
+enum CANVAS_PIXFORMAT : int;
+enum CANVAS_DITHERTYPE : int;
+struct __declspec(uuid("7600dc6c-9328-4bff-9624-5b0f5c01179e"))
+/* interface */ IWzCanvas;
+struct __declspec(uuid("58003396-b7c8-4ef4-a863-7622b90b956c"))
+/* interface */ IWzRawCanvasAllocator;
+struct __declspec(uuid("312126f0-c399-4111-8eab-0f96a30b6b7c"))
+/* interface */ IWzRawCanvas;
+struct __declspec(uuid("2bef046d-ccd6-445a-88c4-929fc35d30ac"))
+/* interface */ IWzFont;
+
+//
+// Smart pointer typedef declarations
+//
+
+_COM_SMARTPTR_TYPEDEF(IWzRawCanvas, __uuidof(IWzRawCanvas));
+_COM_SMARTPTR_TYPEDEF(IWzCanvas, __uuidof(IWzCanvas));
+_COM_SMARTPTR_TYPEDEF(IWzRawCanvasAllocator, __uuidof(IWzRawCanvasAllocator));
+_COM_SMARTPTR_TYPEDEF(IWzFont, __uuidof(IWzFont));
+
+//
+// Type library items
+//
+
+enum CANVAS_ALPHATYPE : int
+{
+    CA_OVERWRITE = 255,
+    CA_REMOVEALPHA = 254
+};
+
+enum CANVAS_LEVELMAP : int
+{
+    CL_ALL16 = 1,
+    CL_ALL32 = 2,
+    CL_ALL56 = 513,
+    CL_USE32OVER1 = 65538,
+    CL_USE32OVER2 = 131074,
+    CL_USE56OVER1 = 66049,
+    CL_USE56OVER2 = 131585
+};
+
+enum CANVAS_PIXFORMAT : int
+{
+    CP_UNKNOWN = 0,
+    CP_A4R4G4B4 = 1,
+    CP_A8R8G8B8 = 2,
+    CP_R5G6B5 = 513,
+    CP_DXT3 = 1026
+};
+
+enum CANVAS_DITHERTYPE : int
+{
+    CD_NONE = 0,
+    CD_FS0 = 1,
+    CD_FS1 = 2,
+    CD_FS = 3,
+    CD_FD0 = 17,
+    CD_FD1 = 18,
+    CD_FD = 19
+};
+
+struct __declspec(uuid("312126f0-c399-4111-8eab-0f96a30b6b7c"))
+IWzRawCanvas : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetpixelFormat))
+    enum CANVAS_PIXFORMAT pixelFormat;
+    __declspec(property(get=GetmagLevel))
+    int magLevel;
+    __declspec(property(get=Getwidth))
+    unsigned int width;
+    __declspec(property(get=Getheight))
+    unsigned int height;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    enum CANVAS_PIXFORMAT GetpixelFormat ( );
+    int GetmagLevel ( );
+    unsigned int Getwidth ( );
+    unsigned int Getheight ( );
+    _variant_t _LockAddress (
+        int * pnPitch );
+    HRESULT _UnlockAddress (
+        struct tagRECT * prc );
+    HRESULT SetTexture (
+        unsigned int * pTexture );
+    struct tagRECT GetTextureSize ( );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_pixelFormat (
+        /*[out,retval]*/ enum CANVAS_PIXFORMAT * pnFormat ) = 0;
+      virtual HRESULT __stdcall get_magLevel (
+        /*[out,retval]*/ int * pnMagLevel ) = 0;
+      virtual HRESULT __stdcall get_width (
+        /*[out,retval]*/ unsigned int * puWidth ) = 0;
+      virtual HRESULT __stdcall get_height (
+        /*[out,retval]*/ unsigned int * puHeight ) = 0;
+      virtual HRESULT __stdcall raw__LockAddress (
+        /*[out]*/ int * pnPitch,
+        /*[out,retval]*/ VARIANT * pvAddress ) = 0;
+      virtual HRESULT __stdcall raw__UnlockAddress (
+        /*[in]*/ struct tagRECT * prc ) = 0;
+      virtual HRESULT __stdcall raw_SetTexture (
+        /*[in]*/ unsigned int * pTexture ) = 0;
+      virtual HRESULT __stdcall raw_GetTextureSize (
+        /*[out,retval]*/ struct tagRECT * prc ) = 0;
+};
+
+struct __declspec(uuid("7600dc6c-9328-4bff-9624-5b0f5c01179e"))
+IWzCanvas : IWzSerialize
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=GetdefaultDither,put=PutdefaultDither))
+    enum CANVAS_DITHERTYPE defaultDither;
+    __declspec(property(get=GetdefaultLevelMap,put=PutdefaultLevelMap))
+    enum CANVAS_LEVELMAP defaultLevelMap;
+    __declspec(property(get=GetdefaultAllocator,put=PutdefaultAllocator))
+    IWzRawCanvasAllocatorPtr defaultAllocator;
+    __declspec(property(get=GetrawCanvas))
+    IWzRawCanvasPtr rawCanvas[][];
+    __declspec(property(get=GettileWidth))
+    unsigned int tileWidth;
+    __declspec(property(get=GettileHeight))
+    unsigned int tileHeight;
+    __declspec(property(get=Getwidth,put=Putwidth))
+    unsigned int width;
+    __declspec(property(get=Getheight,put=Putheight))
+    unsigned int height;
+    __declspec(property(get=GetpixelFormat,put=PutpixelFormat))
+    enum CANVAS_PIXFORMAT pixelFormat;
+    __declspec(property(get=GetmagLevel,put=PutmagLevel))
+    int magLevel;
+    __declspec(property(get=Getproperty))
+    IWzPropertyPtr property;
+    __declspec(property(get=Getcx,put=Putcx))
+    int cx;
+    __declspec(property(get=Getcy,put=Putcy))
+    int cy;
+    __declspec(property(get=Getpixel))
+    unsigned int pixel[][];
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    enum CANVAS_DITHERTYPE GetdefaultDither ( );
+    void PutdefaultDither (
+        enum CANVAS_DITHERTYPE pnDefaultDither );
+    enum CANVAS_LEVELMAP GetdefaultLevelMap ( );
+    void PutdefaultLevelMap (
+        enum CANVAS_LEVELMAP pnDefaultLevelMap );
+    IWzRawCanvasAllocatorPtr GetdefaultAllocator ( );
+    void PutdefaultAllocator (
+        struct IWzRawCanvasAllocator * ppAllocator );
+    HRESULT Create (
+        unsigned int uWidth,
+        unsigned int uHeight,
+        const _variant_t & vMagLevel = vtMissing,
+        const _variant_t & vPixFormat = vtMissing );
+    HRESULT AddRawCanvas (
+        int x,
+        int y,
+        struct IWzRawCanvas * pRawCanvas );
+    IWzRawCanvasPtr GetrawCanvas (
+        int x,
+        int y );
+    unsigned int GettileWidth ( );
+    unsigned int GettileHeight ( );
+    unsigned int Getwidth ( );
+    void Putwidth (
+        unsigned int puWidth );
+    unsigned int Getheight ( );
+    void Putheight (
+        unsigned int puHeight );
+    enum CANVAS_PIXFORMAT GetpixelFormat ( );
+    void PutpixelFormat (
+        enum CANVAS_PIXFORMAT pnFormat );
+    int GetmagLevel ( );
+    void PutmagLevel (
+        int pnMagLevel );
+    HRESULT GetSnapshotU (
+        unsigned int * puWidth,
+        unsigned int * puHeight,
+        unsigned int * puTileWidth,
+        unsigned int * puTileHeight,
+        enum CANVAS_PIXFORMAT * pFormat,
+        int * pnMagLevel );
+    HRESULT GetSnapshot (
+        int * pnWidth,
+        int * pnHeight,
+        int * pnTileWidth,
+        int * pnTileHeight,
+        enum CANVAS_PIXFORMAT * pFormat,
+        int * pnMagLevel );
+    IWzPropertyPtr Getproperty ( );
+    int Getcx ( );
+    void Putcx (
+        int pnX );
+    int Getcy ( );
+    void Putcy (
+        int pnY );
+    _variant_t SetClipRect (
+        int nLeft,
+        int nTop,
+        int nWidth,
+        int nHeight,
+        const _variant_t & bTemp = vtMissing );
+    HRESULT Copy (
+        int nDstLeft,
+        int nDstTop,
+        struct IWzCanvas * pSource,
+        const _variant_t & nAlpha = vtMissing );
+    HRESULT CopyEx (
+        int nDstLeft,
+        int nDstTop,
+        struct IWzCanvas * pSource,
+        enum CANVAS_ALPHATYPE nAlpha,
+        int nWidth,
+        int nHeight,
+        int nSrcLeft,
+        int nSrcTop,
+        int nSrcWidth,
+        int nSrcHeight,
+        const _variant_t & pAdjust = vtMissing );
+    unsigned int Getpixel (
+        int nX,
+        int nY );
+    HRESULT DrawRectangle (
+        int nLeft,
+        int nTop,
+        unsigned int uWidth,
+        unsigned int uHeight,
+        unsigned int uColor );
+    HRESULT DrawLine (
+        int x1,
+        int y1,
+        int x2,
+        int y2,
+        unsigned int uColor,
+        const _variant_t & nWidth = vtMissing );
+    HRESULT DrawPolygon ( );
+    unsigned int DrawTextA (
+        int nLeft,
+        int nTop,
+        _bstr_t sText,
+        struct IWzFont * pFont,
+        const _variant_t & vAlpha = vtMissing,
+        const _variant_t & vTabOrg = vtMissing );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall get_defaultDither (
+        /*[out,retval]*/ enum CANVAS_DITHERTYPE * pnDefaultDither ) = 0;
+      virtual HRESULT __stdcall put_defaultDither (
+        /*[in]*/ enum CANVAS_DITHERTYPE pnDefaultDither ) = 0;
+      virtual HRESULT __stdcall get_defaultLevelMap (
+        /*[out,retval]*/ enum CANVAS_LEVELMAP * pnDefaultLevelMap ) = 0;
+      virtual HRESULT __stdcall put_defaultLevelMap (
+        /*[in]*/ enum CANVAS_LEVELMAP pnDefaultLevelMap ) = 0;
+      virtual HRESULT __stdcall get_defaultAllocator (
+        /*[out,retval]*/ struct IWzRawCanvasAllocator * * ppAllocator ) = 0;
+      virtual HRESULT __stdcall put_defaultAllocator (
+        /*[in]*/ struct IWzRawCanvasAllocator * ppAllocator ) = 0;
+      virtual HRESULT __stdcall raw_Create (
+        /*[in]*/ unsigned int uWidth,
+        /*[in]*/ unsigned int uHeight,
+        /*[in]*/ VARIANT vMagLevel = vtMissing,
+        /*[in]*/ VARIANT vPixFormat = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_AddRawCanvas (
+        /*[in]*/ int x,
+        /*[in]*/ int y,
+        /*[in]*/ struct IWzRawCanvas * pRawCanvas ) = 0;
+      virtual HRESULT __stdcall get_rawCanvas (
+        /*[in]*/ int x,
+        /*[in]*/ int y,
+        /*[out,retval]*/ struct IWzRawCanvas * * ppRawCanvas ) = 0;
+      virtual HRESULT __stdcall get_tileWidth (
+        /*[out,retval]*/ unsigned int * puWidth ) = 0;
+      virtual HRESULT __stdcall get_tileHeight (
+        /*[out,retval]*/ unsigned int * puHeight ) = 0;
+      virtual HRESULT __stdcall get_width (
+        /*[out,retval]*/ unsigned int * puWidth ) = 0;
+      virtual HRESULT __stdcall put_width (
+        /*[in]*/ unsigned int puWidth ) = 0;
+      virtual HRESULT __stdcall get_height (
+        /*[out,retval]*/ unsigned int * puHeight ) = 0;
+      virtual HRESULT __stdcall put_height (
+        /*[in]*/ unsigned int puHeight ) = 0;
+      virtual HRESULT __stdcall get_pixelFormat (
+        /*[out,retval]*/ enum CANVAS_PIXFORMAT * pnFormat ) = 0;
+      virtual HRESULT __stdcall put_pixelFormat (
+        /*[in]*/ enum CANVAS_PIXFORMAT pnFormat ) = 0;
+      virtual HRESULT __stdcall get_magLevel (
+        /*[out,retval]*/ int * pnMagLevel ) = 0;
+      virtual HRESULT __stdcall put_magLevel (
+        /*[in]*/ int pnMagLevel ) = 0;
+      virtual HRESULT __stdcall raw_GetSnapshotU (
+        /*[out]*/ unsigned int * puWidth,
+        /*[out]*/ unsigned int * puHeight,
+        /*[out]*/ unsigned int * puTileWidth,
+        /*[out]*/ unsigned int * puTileHeight,
+        /*[out]*/ enum CANVAS_PIXFORMAT * pFormat,
+        /*[out]*/ int * pnMagLevel ) = 0;
+      virtual HRESULT __stdcall raw_GetSnapshot (
+        /*[out]*/ int * pnWidth,
+        /*[out]*/ int * pnHeight,
+        /*[out]*/ int * pnTileWidth,
+        /*[out]*/ int * pnTileHeight,
+        /*[out]*/ enum CANVAS_PIXFORMAT * pFormat,
+        /*[out]*/ int * pnMagLevel ) = 0;
+      virtual HRESULT __stdcall get_property (
+        /*[out,retval]*/ struct IWzProperty * * ppProperty ) = 0;
+      virtual HRESULT __stdcall get_cx (
+        /*[out,retval]*/ int * pnX ) = 0;
+      virtual HRESULT __stdcall put_cx (
+        /*[in]*/ int pnX ) = 0;
+      virtual HRESULT __stdcall get_cy (
+        /*[out,retval]*/ int * pnY ) = 0;
+      virtual HRESULT __stdcall put_cy (
+        /*[in]*/ int pnY ) = 0;
+      virtual HRESULT __stdcall raw_SetClipRect (
+        /*[in]*/ int nLeft,
+        /*[in]*/ int nTop,
+        /*[in]*/ int nWidth,
+        /*[in]*/ int nHeight,
+        /*[in]*/ VARIANT bTemp,
+        /*[out,retval]*/ VARIANT * pvToken ) = 0;
+      virtual HRESULT __stdcall raw_Copy (
+        /*[in]*/ int nDstLeft,
+        /*[in]*/ int nDstTop,
+        /*[in]*/ struct IWzCanvas * pSource,
+        /*[in]*/ VARIANT nAlpha = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_CopyEx (
+        /*[in]*/ int nDstLeft,
+        /*[in]*/ int nDstTop,
+        /*[in]*/ struct IWzCanvas * pSource,
+        /*[in]*/ enum CANVAS_ALPHATYPE nAlpha,
+        /*[in]*/ int nWidth,
+        /*[in]*/ int nHeight,
+        /*[in]*/ int nSrcLeft,
+        /*[in]*/ int nSrcTop,
+        /*[in]*/ int nSrcWidth,
+        /*[in]*/ int nSrcHeight,
+        /*[in]*/ VARIANT pAdjust = vtMissing ) = 0;
+      virtual HRESULT __stdcall get_pixel (
+        /*[in]*/ int nX,
+        /*[in]*/ int nY,
+        /*[out,retval]*/ unsigned int * puColor ) = 0;
+      virtual HRESULT __stdcall raw_DrawRectangle (
+        /*[in]*/ int nLeft,
+        /*[in]*/ int nTop,
+        /*[in]*/ unsigned int uWidth,
+        /*[in]*/ unsigned int uHeight,
+        /*[in]*/ unsigned int uColor ) = 0;
+      virtual HRESULT __stdcall raw_DrawLine (
+        /*[in]*/ int x1,
+        /*[in]*/ int y1,
+        /*[in]*/ int x2,
+        /*[in]*/ int y2,
+        /*[in]*/ unsigned int uColor,
+        /*[in]*/ VARIANT nWidth = vtMissing ) = 0;
+      virtual HRESULT __stdcall raw_DrawPolygon ( ) = 0;
+      virtual HRESULT __stdcall raw_DrawTextA (
+        /*[in]*/ int nLeft,
+        /*[in]*/ int nTop,
+        /*[in]*/ BSTR sText,
+        /*[in]*/ struct IWzFont * pFont,
+        /*[in]*/ VARIANT vAlpha,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ unsigned int * puHeight ) = 0;
+};
+
+struct __declspec(uuid("58003396-b7c8-4ef4-a863-7622b90b956c"))
+IWzRawCanvasAllocator : IUnknown
+{
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT AllocCanvas (
+        struct IWzCanvas * pCanvas,
+        enum CANVAS_PIXFORMAT nPixFormat,
+        int nMagLevel );
+    HRESULT ConvertIfNotAvailable (
+        struct IWzCanvas * pCanvas,
+        int * pnNewPixFormat );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_AllocCanvas (
+        /*[in]*/ struct IWzCanvas * pCanvas,
+        /*[in]*/ enum CANVAS_PIXFORMAT nPixFormat,
+        /*[in]*/ int nMagLevel ) = 0;
+      virtual HRESULT __stdcall raw_ConvertIfNotAvailable (
+        /*[in]*/ struct IWzCanvas * pCanvas,
+        /*[out]*/ int * pnNewPixFormat ) = 0;
+};
+
+struct __declspec(uuid("2bef046d-ccd6-445a-88c4-929fc35d30ac"))
+IWzFont : IUnknown
+{
+    //
+    // Property data
+    //
+
+    __declspec(property(get=Getcolor))
+    int color;
+    __declspec(property(get=Getheight))
+    int height;
+    __declspec(property(get=GetfullHeight))
+    int fullHeight;
+
+    //
+    // Wrapper methods for error-handling
+    //
+
+    HRESULT Create (
+        _bstr_t sName,
+        unsigned int uHeight,
+        unsigned int uColor,
+        const _variant_t & sStyle = vtMissing );
+    int Getcolor ( );
+    int Getheight ( );
+    int GetfullHeight ( );
+    unsigned int CalcTextWidth (
+        _bstr_t sText,
+        const _variant_t & vTabOrg = vtMissing );
+    int CalcLongestText (
+        _bstr_t sText,
+        int nWidth,
+        const _variant_t & vTabOrg = vtMissing );
+    int CalcLongestTextForGlobal (
+        _bstr_t sText,
+        int nWidth,
+        const _variant_t & vTabOrg = vtMissing );
+    int CalcLongestTextForGlobalEx (
+        _bstr_t sText,
+        int nWidth,
+        int * pnPosAdj,
+        const _variant_t & vTabOrg = vtMissing );
+    int CalcLineCountForGlobal (
+        _bstr_t sText,
+        int nWidth,
+        const _variant_t & vTabOrg = vtMissing );
+    unsigned int DrawTextA (
+        int nLeft,
+        int nTop,
+        _bstr_t sText,
+        struct IWzCanvas * pCanvas,
+        const _variant_t & vAlpha = vtMissing,
+        const _variant_t & vTabOrg = vtMissing );
+
+    //
+    // Raw methods provided by interface
+    //
+
+      virtual HRESULT __stdcall raw_Create (
+        /*[in]*/ BSTR sName,
+        /*[in]*/ unsigned int uHeight,
+        /*[in]*/ unsigned int uColor,
+        /*[in]*/ VARIANT sStyle = vtMissing ) = 0;
+      virtual HRESULT __stdcall get_color (
+        /*[out,retval]*/ int * pnColor ) = 0;
+      virtual HRESULT __stdcall get_height (
+        /*[out,retval]*/ int * pnHeight ) = 0;
+      virtual HRESULT __stdcall get_fullHeight (
+        /*[out,retval]*/ int * pnFullHeight ) = 0;
+      virtual HRESULT __stdcall raw_CalcTextWidth (
+        /*[in]*/ BSTR sText,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ unsigned int * puWidth ) = 0;
+      virtual HRESULT __stdcall raw_CalcLongestText (
+        /*[in]*/ BSTR sText,
+        /*[in]*/ int nWidth,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ int * pnIndex ) = 0;
+      virtual HRESULT __stdcall raw_CalcLongestTextForGlobal (
+        /*[in]*/ BSTR sText,
+        /*[in]*/ int nWidth,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ int * pnIndex ) = 0;
+      virtual HRESULT __stdcall raw_CalcLongestTextForGlobalEx (
+        /*[in]*/ BSTR sText,
+        /*[in]*/ int nWidth,
+        /*[out]*/ int * pnPosAdj,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ int * pnIndex ) = 0;
+      virtual HRESULT __stdcall raw_CalcLineCountForGlobal (
+        /*[in]*/ BSTR sText,
+        /*[in]*/ int nWidth,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ int * pnLineCount ) = 0;
+      virtual HRESULT __stdcall raw_DrawTextA (
+        /*[in]*/ int nLeft,
+        /*[in]*/ int nTop,
+        /*[in]*/ BSTR sText,
+        /*[in]*/ struct IWzCanvas * pCanvas,
+        /*[in]*/ VARIANT vAlpha,
+        /*[in]*/ VARIANT vTabOrg,
+        /*[out,retval]*/ unsigned int * puHeight ) = 0;
+};
+
+//
+// Wrapper method implementations
+//
+
+#include "D:\GitHub\BeiDou-ijl15-BeiDou\ezorsia\Weather\WzLib\build\IWzCanvas.tli"
+
+#pragma pack(pop)
