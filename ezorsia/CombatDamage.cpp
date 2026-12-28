@@ -3947,8 +3947,9 @@ static void __cdecl R306MoveProbe(DWORD mob, int moveLen, DWORD ebp, int site) {
 __declspec(naked) static void BossTickProbeCave(void) {
     __asm {
         pushad
-        mov  ecx, ebx
+        push ebx
         call BossCaveIsBoss
+        add  esp, 4
         test eax, eax
         je   short r306_skip
         push 0
@@ -3968,8 +3969,9 @@ __declspec(naked) static void BossTickProbeCave(void) {
 __declspec(naked) static void BossMoveProbeCave(void) {
     __asm {
         pushad
-        mov  ecx, ebx
+        push ebx
         call BossCaveIsBoss
+        add  esp, 4
         test eax, eax
         je   short r303_skip
         push 1
