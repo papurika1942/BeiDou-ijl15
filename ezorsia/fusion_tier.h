@@ -2,3 +2,9 @@
 #ifndef FUSION_TIER
 #define FUSION_TIER 42
 #endif
+#ifndef FUSION_CAVE_TIER
+#define FUSION_CAVE_TIER 42
+#endif
+#ifndef FUSION_CHARGE
+#define FUSION_CHARGE 0
+#endif

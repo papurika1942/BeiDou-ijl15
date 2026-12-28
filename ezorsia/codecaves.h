@@ -1,10 +1,29 @@
 #pragma once
+// R48: tier39 needs the R39 byte-for-byte status-bar caves. Keep the R41
+// configuration-driven caves behind the same compile-time gate as the UI keys.
+#include "fusion_tier.h"
+// R49: the cave/quickslot rewrite is staged independently from the rest of the
+// DLL tier, so A5 and the R41 status-bar cave can be A/B-tested separately.
+// Defaults to FUSION_TIER, so every existing build is unchanged.
+#ifndef FUSION_CAVE_TIER
+#define FUSION_CAVE_TIER FUSION_TIER
+#endif
 // R41 baseline merge: the three status-bar caves now honour [statusbar].
 // Defaults reproduce the previous hard-coded behaviour exactly:
 //   nStatusBarX = -1     -> keep whatever x the client passed (ebx / 0 / edi)
 //   nStatusBarMove* = 1  -> move the bar by nStatusBarY
 //   nStatusBarChatX/BgX = 0 -> no extra offset
 int nStatusBarY = 0;
+// R102: R41 caves used EAX as a scratch register for the X offset. Their
+// return points still need the ORIGINAL EAX:
+//   0x8CFD5A  mov [esi+0xa90],eax   (write field)
+//   0x8D1F6A  push eax / call [ecx+0x90]  (EAX is a LIVE pointer argument)
+// Clobbering it sent NULL into that call -> black screen after char select.
+// R50 blamed the cave mechanism, but it was this writing mistake: save/restore
+// EAX through a dword slot so the cave's net stack effect stays exactly two
+// pushed args, identical to the R39 original bytes.
+int g_caveSavedEax = 0;
+#if FUSION_CAVE_TIER >= 41
 int nStatusBarX = -1;
 int nStatusBarMoveItems = 1;
 int nStatusBarMoveFrame = 1;
@@ -13,9 +32,12 @@ int nStatusBarBgX = 0;
 // The client's own y constant (0x8CFD55: push 0x16). Used when a move switch
 // is off, so "off" means the untouched client layout, not "y = 0".
 int nStatusBarNativeY = 0x16;
+#endif
 
+#if FUSION_CAVE_TIER >= 41
 __declspec(naked) void AdjustStatusBar() {
 	__asm {
+		mov g_caveSavedEax, eax       ; preserve retn value (0x8CFD5A reads eax)
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveItems], 0
 		jne  items_y_ok
@@ -29,12 +51,14 @@ __declspec(naked) void AdjustStatusBar() {
 	items_x_ok:
 		push eax
 		mov  ecx, esi
+		mov  eax, g_caveSavedEax      ; restore before retn
 		jmp  dword ptr[dwStatusBarPosRetn]
 	}
 }
 
 __declspec(naked) void AdjustStatusBarBG() {
 	__asm {
+		mov g_caveSavedEax, eax       ; 0x8D1F6A pushes eax into call [ecx+0x90]
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveFrame], 0
 		jne  bg_y_ok
@@ -49,31 +73,66 @@ __declspec(naked) void AdjustStatusBarBG() {
 	bg_x_ok:
 		add  eax, nStatusBarBgX
 		push eax
+		mov  eax, g_caveSavedEax      ; restore the live pointer arg
 		jmp  dword ptr[dwStatusBarBackgroundPosRetn]
 	}
 }
 
 __declspec(naked) void AdjustStatusBarInput() {
 	__asm {
+		// R102: the old note claimed "next instruction is a call, EAX is
+		// caller-saved so scratch is safe". Disassembly shows 0x8D2185 is
+		// `mov byte [ebp-4],0x7b` and 0x8D2178 did `lea eax,[ebp-0x50]`;
+		// restoring EAX keeps this cave byte-equivalent to the R39 original.
+		mov g_caveSavedEax, eax
 		mov  eax, nStatusBarY
 		cmp  dword ptr[nStatusBarMoveItems], 0
 		jne  in_y_ok
 		mov  eax, nStatusBarNativeY
 	in_y_ok:
 		push eax
-		// eax is caller-saved at this point (the next original instruction is a
-		// call), so it is safe to use as scratch here.
 		mov  eax, nStatusBarX
 		test eax, eax
 		jns  in_x_ok
-		mov  eax, edi
+		mov  eax, edi // horizontal position; native input x
 	in_x_ok:
 		add  eax, nStatusBarChatX
 		push eax
 		lea ecx, [esi + 0x0CD0]
+		mov  eax, g_caveSavedEax      ; restore before retn
 		jmp dword ptr[dwStatusBarInputPosRetn]
 	}
 }
+#else
+// R39 baseline caves: exactly the upstream f72ea06 bytes (no config, no eax
+// scratch). Compiled in below tier 41 so tier39 reproduces the known-good UI.
+__declspec(naked) void AdjustStatusBar() {
+	__asm {
+		push nStatusBarY
+		push ebx // horizontal position; 0
+		mov ecx, esi
+		jmp dword ptr[dwStatusBarPosRetn]
+	}
+}
+
+__declspec(naked) void AdjustStatusBarBG() {
+	__asm {
+		push nStatusBarY
+		movsd
+		push 0
+		jmp dword ptr[dwStatusBarBackgroundPosRetn]
+	}
+}
+
+__declspec(naked) void AdjustStatusBarInput() {
+	__asm {
+		push nStatusBarY
+		push edi
+		lea ecx, [esi + 0x0CD0]
+		jmp dword ptr[dwStatusBarInputPosRetn]
+	}
+}
+#endif
 
 __declspec(naked) void PositionLoginDlg() {
 	__asm {

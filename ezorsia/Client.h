@@ -52,6 +52,7 @@ public:
 	static bool EnableLongSlot;   // false = keep the native 8-slot bar
 	static int QuickSlotX;        // extra x for the whole quick-slot bar
 	static int QuickSlotY;        // extra y for the whole quick-slot bar
+	static int QuickSlotHitY;     // R104: extra y for the mouse->slot hit-test base
 	static bool talkRepeat;
 	static int talkTime;
 };
