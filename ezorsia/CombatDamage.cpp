@@ -3998,6 +3998,137 @@ __declspec(naked) static void BossMoveProbeCave(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R308: chase-path probes. r307a proved 0x667D30/0x667D39 is the
+// FIELD_DAMAGE_MOB (0xBF, map obstacle damage) branch, not mob movement.
+// Real chase generation sits at 0x6679DA..0x667A0B -> 0x66E32D/0x66E636,
+// and 0x66E32D has a native early-out when [ai+0x250] != 0 at 0x66E380.
+// Probe both decrypt gates (0x6679DA / 0x6679F1), chase entry (0x667A04)
+// and the a250 gate (0x66E380); BOSS-only bypass the a250 early-out so the
+// test shows whether chase/movement resumes under stun/freeze.
+static DWORD g_r308IsBoss = 0;
+static unsigned long g_r308Mob[4] = { 0, 0, 0, 0 };
+static unsigned long g_r308Tick[4] = { 0, 0, 0, 0 };
+static unsigned long g_r308Cnt[4] = { 0, 0, 0, 0 };
+static const char* const g_r308Tag[4] = { "g450", "tpl", "chase", "g250" };
+
+static void __cdecl R308Log(int site, DWORD mob, DWORD v1, DWORD v2) {
+    if (site < 0 || site >= 4 || !mob) return;
+    if (!BossCaveIsBoss(mob)) return;
+    const unsigned long now = GetTickCount();
+    if (mob == g_r308Mob[site] && now - g_r308Tick[site] < 1000) return;
+    g_r308Mob[site] = mob;
+    g_r308Tick[site] = now;
+    ++g_r308Cnt[site];
+    char line[320];
+    __try {
+        const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
+        const DWORD ai = obj ? (obj - 0xc) : 0u;
+        const DWORD a18 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x18) : 0u;
+        const DWORD a250 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x250) : 0u;
+        const DWORD a254 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x254) : 0u;
+        const DWORD a258 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x258) : 0u;
+        const DWORD a234 = *reinterpret_cast<const DWORD*>(mob + 0x234);
+        const DWORD a240 = *reinterpret_cast<const DWORD*>(mob + 0x240);
+        const DWORD a528 = *reinterpret_cast<const DWORD*>(mob + 0x528);
+        const DWORD a38c = *reinterpret_cast<const DWORD*>(mob + 0x38c);
+        wsprintfA(line,
+            "[R308] %s n=%lu mob=%08X v1=%08X v2=%08X ai=%08X a18=%lu a250=%08X a254=%08X a258=%lu a234=%lu a240=%lu a528=%08X a38c=%lu\r\n",
+            g_r308Tag[site], g_r308Cnt[site], mob, v1, v2, ai, a18, a250, a254, a258,
+            a234, a240, a528, a38c);
+        OutputDebugStringA(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        OutputDebugStringA("[R308] probe EXCEPTION\r\n");
+    }
+}
+
+// Replaces `call 0x508a95` at 0x6679DA (5 bytes). Args for 0x508a95 are
+// already on the stack; EAX result is forwarded to 0x6679DF.
+__declspec(naked) static void BossGate450Cave(void) {
+    __asm {
+        mov  eax, 0508A95h
+        call eax
+        pushad
+        mov  eax, dword ptr [esp + 0x1C]
+        push 0
+        push eax
+        push ebx
+        push 0
+        call R308Log
+        add  esp, 16
+        popad
+        push 06679DFh
+        ret
+    }
+}
+
+// Replaces `call 0x667569` at 0x6679F1 (5 bytes); ecx = mob on entry.
+__declspec(naked) static void BossGate569Cave(void) {
+    __asm {
+        mov  eax, 0667569h
+        call eax
+        pushad
+        mov  eax, dword ptr [esp + 0x1C]
+        push 0
+        push eax
+        push ebx
+        push 1
+        call R308Log
+        add  esp, 16
+        popad
+        push 06679F6h
+        ret
+    }
+}
+
+// Replaces `call 0x66E32D` at 0x667A04 (5 bytes); ecx = mob on entry.
+__declspec(naked) static void BossChaseEnterCave(void) {
+    __asm {
+        pushad
+        push 0
+        push 0
+        push ebx
+        push 2
+        call R308Log
+        add  esp, 16
+        popad
+        mov  eax, 066E32Dh
+        call eax
+        push 0667A09h
+        ret
+    }
+}
+
+// Replaces `cmp [eax+0x250],0` at 0x66E380 (7 bytes). Non-BOSS replays the
+// original cmp then jumps to the original `jne 0x66E631` at 0x66E387; BOSS
+// falls through to 0x66E38D (same as if [ai+0x250] were 0).
+__declspec(naked) static void BossChase250Cave(void) {
+    __asm {
+        pushad
+        push ebx
+        call BossCaveIsBoss
+        add  esp, 4
+        mov  dword ptr g_r308IsBoss, eax
+        popad
+        cmp  dword ptr g_r308IsBoss, 0
+        je   short r308_250_nonboss
+        pushad
+        push 0
+        push 0
+        push ebx
+        push 3
+        call R308Log
+        add  esp, 16
+        popad
+        mov  eax, 066E38Dh
+        jmp  eax
+    r308_250_nonboss:
+        cmp  dword ptr [eax+0x250], 0
+        mov  eax, 066E387h
+        jmp  eax
+    }
+}
+
 // R247 diagnostic tap: COutPacket ctor 0x6EC9CE takes the opcode as arg1.
 // Every MOVE_LIFE (0xBC) packet must pass here. Logging the caller's return
 // address tells whether all 0xBC traffic comes from 0x66B6FC or whether a
@@ -5800,6 +5931,36 @@ void InstallBossExtraCaves() {
                           static_cast<unsigned>(qd[2]));
             }
             OutputDebugStringA(line);
+            // R308: chase-path probes + BOSS-only a250 gate bypass.
+            struct R308Spec {
+                DWORD va; int len; void* fn; const char* name;
+                const unsigned char* want;
+            };
+            static const unsigned char w450[5] = { 0xE8,0xB6,0x10,0xEA,0xFF };
+            static const unsigned char w569[5] = { 0xE8,0x73,0xFB,0xFF,0xFF };
+            static const unsigned char wE32D[5] = { 0xE8,0x24,0x69,0x00,0x00 };
+            static const unsigned char wE380[7] = { 0x83,0xB8,0x50,0x02,0x00,0x00,0x00 };
+            const R308Spec r308specs[4] = {
+                { 0x6679DA, 5, reinterpret_cast<void*>(&BossGate450Cave), "6679DA", w450 },
+                { 0x6679F1, 5, reinterpret_cast<void*>(&BossGate569Cave), "6679F1", w569 },
+                { 0x667A04, 5, reinterpret_cast<void*>(&BossChaseEnterCave), "667A04", wE32D },
+                { 0x66E380, 7, reinterpret_cast<void*>(&BossChase250Cave), "66E380", wE380 },
+            };
+            for (int i = 0; i < 4; ++i) {
+                const unsigned char* q = reinterpret_cast<const unsigned char*>(r308specs[i].va);
+                bool ok = true;
+                for (int k = 0; k < r308specs[i].len; ++k) if (q[k] != r308specs[i].want[k]) ok = false;
+                if (ok) {
+                    Memory::CodeCave(r308specs[i].fn, r308specs[i].va, r308specs[i].len);
+                    wsprintfA(line, "[R308] cave @%s armed first=%02X\r\n",
+                              r308specs[i].name, static_cast<unsigned>(*q));
+                } else {
+                    wsprintfA(line, "[R308] cave @%s MISMATCH got=%02X %02X %02X\r\n",
+                              r308specs[i].name, static_cast<unsigned>(q[0]),
+                              static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
+                }
+                OutputDebugStringA(line);
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         OutputDebugStringA("[R273] cave install EXCEPTION\r\n");
