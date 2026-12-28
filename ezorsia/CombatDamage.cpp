@@ -3999,28 +3999,40 @@ __declspec(naked) static void BossMoveProbeCave(void) {
 }
 
 // ---------------------------------------------------------------------------
-// R308: chase-path probes. r307a proved 0x667D30/0x667D39 is the
-// FIELD_DAMAGE_MOB (0xBF, map obstacle damage) branch, not mob movement.
-// Real chase generation sits at 0x6679DA..0x667A0B -> 0x66E32D/0x66E636,
-// and 0x66E32D has a native early-out when [ai+0x250] != 0 at 0x66E380.
-// Probe both decrypt gates (0x6679DA / 0x6679F1), chase entry (0x667A04)
-// and the a250 gate (0x66E380); BOSS-only bypass the a250 early-out so the
-// test shows whether chase/movement resumes under stun/freeze.
-static DWORD g_r308IsBoss = 0;
-static unsigned long g_r308Mob[4] = { 0, 0, 0, 0 };
-static unsigned long g_r308Tick[4] = { 0, 0, 0, 0 };
-static unsigned long g_r308Cnt[4] = { 0, 0, 0, 0 };
-static const char* const g_r308Tag[4] = { "g450", "tpl", "chase", "g250" };
+// R309: deep chase-path probes. R308 proved 0x6679DA/0x6679F1/0x667A04 and
+// the a250 gate at 0x66E380 are all hit every tick even under stun/freeze, and
+// a250 is already non-zero during normal free movement, so that early-out is
+// not the blocker. R309 instruments the remaining decision points inside
+// 0x66E32D..0x66E62C and the 0x66B562 move gate (0x663922 -> [ai+0x18]):
+//   4 0x66E38D  chase body entry (after a250 gate)
+//   5 0x66E3DC  focus check 0x670c54(mob) (mob == [stage+0x68]?)
+//   6 0x66E401  target lookup 0x678ecc -> target ptr
+//   7 0x66E41C  0x66A517(type=1) result
+//   8 0x66E555  0x66A517(type=2) result
+//   9 0x66E5B9  0x66A517(type=0) result
+//  10 0x66E62C  call 0x66B562(mob,1,target,0) args
+//  11 0x66B565  0x663922(mob) move-enable result (= [ai+0x18])
+// Also fixes the R308 v1 logging bug (post-pushad EAX is at [esp], not [esp+0x1C]).
+// R308's BOSS-only bypass of the 0x66E380 a250 early-out is kept.
+static DWORD g_r309IsBoss = 0;
+static DWORD g_r309TmpMob = 0;
+static unsigned long g_r309Mob[12] = { 0 };
+static unsigned long g_r309Tick[12] = { 0 };
+static unsigned long g_r309Cnt[12] = { 0 };
+static const char* const g_r309Tag[12] = {
+    "g450", "tpl", "chase", "g250", "E38D", "E3DC",
+    "E401", "E41C", "E555", "E5B9", "E62C", "B565"
+};
 
-static void __cdecl R308Log(int site, DWORD mob, DWORD v1, DWORD v2) {
-    if (site < 0 || site >= 4 || !mob) return;
+static void __cdecl R309Log(int site, DWORD mob, DWORD v1, DWORD v2, DWORD v3) {
+    if (site < 0 || site >= 12 || !mob) return;
     if (!BossCaveIsBoss(mob)) return;
     const unsigned long now = GetTickCount();
-    if (mob == g_r308Mob[site] && now - g_r308Tick[site] < 1000) return;
-    g_r308Mob[site] = mob;
-    g_r308Tick[site] = now;
-    ++g_r308Cnt[site];
-    char line[320];
+    if (mob == g_r309Mob[site] && now - g_r309Tick[site] < 1000) return;
+    g_r309Mob[site] = mob;
+    g_r309Tick[site] = now;
+    ++g_r309Cnt[site];
+    char line[384];
     __try {
         const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
         const DWORD ai = obj ? (obj - 0xc) : 0u;
@@ -4032,13 +4044,16 @@ static void __cdecl R308Log(int site, DWORD mob, DWORD v1, DWORD v2) {
         const DWORD a240 = *reinterpret_cast<const DWORD*>(mob + 0x240);
         const DWORD a528 = *reinterpret_cast<const DWORD*>(mob + 0x528);
         const DWORD a38c = *reinterpret_cast<const DWORD*>(mob + 0x38c);
+        const DWORD stage = *reinterpret_cast<const DWORD*>(0xbebfa4);
+        const DWORD focus = stage ? *reinterpret_cast<const DWORD*>(stage + 0x68) : 0u;
+        const DWORD fld98 = *reinterpret_cast<const DWORD*>(0xbebf98);
         wsprintfA(line,
-            "[R308] %s n=%lu mob=%08X v1=%08X v2=%08X ai=%08X a18=%lu a250=%08X a254=%08X a258=%lu a234=%lu a240=%lu a528=%08X a38c=%lu\r\n",
-            g_r308Tag[site], g_r308Cnt[site], mob, v1, v2, ai, a18, a250, a254, a258,
-            a234, a240, a528, a38c);
+            "[R309] %s n=%lu mob=%08X v1=%08X v2=%08X v3=%08X ai=%08X a18=%lu a250=%08X a254=%08X a258=%lu a234=%lu a240=%lu a528=%08X a38c=%lu focus=%08X fld98=%08X\r\n",
+            g_r309Tag[site], g_r309Cnt[site], mob, v1, v2, v3, ai, a18, a250, a254, a258,
+            a234, a240, a528, a38c, focus, fld98);
         OutputDebugStringA(line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        OutputDebugStringA("[R308] probe EXCEPTION\r\n");
+        OutputDebugStringA("[R309] probe EXCEPTION\r\n");
     }
 }
 
@@ -4049,13 +4064,14 @@ __declspec(naked) static void BossGate450Cave(void) {
         mov  eax, 0508A95h
         call eax
         pushad
-        mov  eax, dword ptr [esp + 0x1C]
+        mov  edx, dword ptr [esp]
         push 0
-        push eax
+        push 0
+        push edx
         push ebx
         push 0
-        call R308Log
-        add  esp, 16
+        call R309Log
+        add  esp, 20
         popad
         push 06679DFh
         ret
@@ -4068,13 +4084,14 @@ __declspec(naked) static void BossGate569Cave(void) {
         mov  eax, 0667569h
         call eax
         pushad
-        mov  eax, dword ptr [esp + 0x1C]
+        mov  edx, dword ptr [esp]
         push 0
-        push eax
+        push 0
+        push edx
         push ebx
         push 1
-        call R308Log
-        add  esp, 16
+        call R309Log
+        add  esp, 20
         popad
         push 06679F6h
         ret
@@ -4087,10 +4104,11 @@ __declspec(naked) static void BossChaseEnterCave(void) {
         pushad
         push 0
         push 0
+        push 0
         push ebx
         push 2
-        call R308Log
-        add  esp, 16
+        call R309Log
+        add  esp, 20
         popad
         mov  eax, 066E32Dh
         call eax
@@ -4108,24 +4126,185 @@ __declspec(naked) static void BossChase250Cave(void) {
         push ebx
         call BossCaveIsBoss
         add  esp, 4
-        mov  dword ptr g_r308IsBoss, eax
+        mov  dword ptr g_r309IsBoss, eax
         popad
-        cmp  dword ptr g_r308IsBoss, 0
-        je   short r308_250_nonboss
+        cmp  dword ptr g_r309IsBoss, 0
+        je   short r309_250_nonboss
         pushad
+        mov  edx, dword ptr [esp]
         push 0
         push 0
+        push edx
         push ebx
         push 3
-        call R308Log
-        add  esp, 16
+        call R309Log
+        add  esp, 20
         popad
         mov  eax, 066E38Dh
         jmp  eax
-    r308_250_nonboss:
+    r309_250_nonboss:
         cmp  dword ptr [eax+0x250], 0
         mov  eax, 066E387h
         jmp  eax
+    }
+}
+
+// Replaces `mov esi,[0xbebf98]` at 0x66E38D (6 bytes); chase body entry.
+__declspec(naked) static void BossChaseEntryCave(void) {
+    __asm {
+        mov  esi, dword ptr [0xbebf98]
+        pushad
+        push 0
+        push 0
+        push 0
+        push ebx
+        push 4
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E393h
+        ret
+    }
+}
+
+// Replaces `call 0x670c54` at 0x66E3DC (5 bytes); result = (mob==[stage+0x68]).
+__declspec(naked) static void BossFocusCheckCave(void) {
+    __asm {
+        mov  eax, 0670C54h
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push ebx
+        push 5
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E3E1h
+        ret
+    }
+}
+
+// Replaces `call 0x678ecc` at 0x66E401 (5 bytes); target lookup result in EAX.
+__declspec(naked) static void BossFindTargetCave(void) {
+    __asm {
+        mov  eax, 0678ECCh
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push ebx
+        push 6
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E406h
+        ret
+    }
+}
+
+// Replaces `call 0x66a517` at 0x66E41C (5 bytes); chase branch, type=1.
+__declspec(naked) static void BossPick1Cave(void) {
+    __asm {
+        mov  dword ptr g_r309TmpMob, ecx
+        mov  eax, 066A517h
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push dword ptr g_r309TmpMob
+        push 7
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E421h
+        ret
+    }
+}
+
+// Replaces `call 0x66a517` at 0x66E555 (5 bytes); focus branch, type=2.
+__declspec(naked) static void BossPick2Cave(void) {
+    __asm {
+        mov  dword ptr g_r309TmpMob, ecx
+        mov  eax, 066A517h
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push dword ptr g_r309TmpMob
+        push 8
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E55Ah
+        ret
+    }
+}
+
+// Replaces `call 0x66a517` at 0x66E5B9 (5 bytes); focus branch, type=0.
+__declspec(naked) static void BossPick0Cave(void) {
+    __asm {
+        mov  dword ptr g_r309TmpMob, ecx
+        mov  eax, 066A517h
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push dword ptr g_r309TmpMob
+        push 9
+        call R309Log
+        add  esp, 20
+        popad
+        push 066E5BEh
+        ret
+    }
+}
+
+// Replaces `call 0x66B562` at 0x66E62C (5 bytes); logs (mob, target, opt, 0).
+__declspec(naked) static void BossMoveExecCave(void) {
+    __asm {
+        mov  eax, ecx
+        push dword ptr [esp+8]
+        push dword ptr [esp+8]
+        push dword ptr [esp+8]
+        push eax
+        push 10
+        call R309Log
+        add  esp, 20
+        mov  eax, 066B562h
+        call eax
+        mov  eax, 066E631h
+        jmp  eax
+    }
+}
+
+// Replaces `call 0x663922` at 0x66B565 (5 bytes); move-enable result in EAX.
+__declspec(naked) static void BossMoveGateCave(void) {
+    __asm {
+        mov  eax, 0663922h
+        call eax
+        pushad
+        mov  edx, dword ptr [esp]
+        push 0
+        push 0
+        push edx
+        push esi
+        push 11
+        call R309Log
+        add  esp, 20
+        popad
+        push 066B56Ah
+        ret
     }
 }
 
@@ -5931,32 +6110,48 @@ void InstallBossExtraCaves() {
                           static_cast<unsigned>(qd[2]));
             }
             OutputDebugStringA(line);
-            // R308: chase-path probes + BOSS-only a250 gate bypass.
-            struct R308Spec {
+            // R309: deep chase-path probes + BOSS-only a250 gate bypass.
+            struct R309Spec {
                 DWORD va; int len; void* fn; const char* name;
                 const unsigned char* want;
             };
-            static const unsigned char w450[5] = { 0xE8,0xB6,0x10,0xEA,0xFF };
-            static const unsigned char w569[5] = { 0xE8,0x73,0xFB,0xFF,0xFF };
+            static const unsigned char w450[5]  = { 0xE8,0xB6,0x10,0xEA,0xFF };
+            static const unsigned char w569[5]  = { 0xE8,0x73,0xFB,0xFF,0xFF };
             static const unsigned char wE32D[5] = { 0xE8,0x24,0x69,0x00,0x00 };
             static const unsigned char wE380[7] = { 0x83,0xB8,0x50,0x02,0x00,0x00,0x00 };
-            const R308Spec r308specs[4] = {
+            static const unsigned char wE38D[6] = { 0x8B,0x35,0x98,0xBF,0xBE,0x00 };
+            static const unsigned char wE3DC[5] = { 0xE8,0x73,0x28,0x00,0x00 };
+            static const unsigned char wE401[5] = { 0xE8,0xC6,0xAA,0x00,0x00 };
+            static const unsigned char wE41C[5] = { 0xE8,0xF6,0xC0,0xFF,0xFF };
+            static const unsigned char wE555[5] = { 0xE8,0xBD,0xBF,0xFF,0xFF };
+            static const unsigned char wE5B9[5] = { 0xE8,0x59,0xBF,0xFF,0xFF };
+            static const unsigned char wE62C[5] = { 0xE8,0x31,0xCF,0xFF,0xFF };
+            static const unsigned char wB565[5] = { 0xE8,0xB8,0x83,0xFF,0xFF };
+            const R309Spec r309specs[12] = {
                 { 0x6679DA, 5, reinterpret_cast<void*>(&BossGate450Cave), "6679DA", w450 },
                 { 0x6679F1, 5, reinterpret_cast<void*>(&BossGate569Cave), "6679F1", w569 },
                 { 0x667A04, 5, reinterpret_cast<void*>(&BossChaseEnterCave), "667A04", wE32D },
                 { 0x66E380, 7, reinterpret_cast<void*>(&BossChase250Cave), "66E380", wE380 },
+                { 0x66E38D, 6, reinterpret_cast<void*>(&BossChaseEntryCave), "66E38D", wE38D },
+                { 0x66E3DC, 5, reinterpret_cast<void*>(&BossFocusCheckCave), "66E3DC", wE3DC },
+                { 0x66E401, 5, reinterpret_cast<void*>(&BossFindTargetCave), "66E401", wE401 },
+                { 0x66E41C, 5, reinterpret_cast<void*>(&BossPick1Cave), "66E41C", wE41C },
+                { 0x66E555, 5, reinterpret_cast<void*>(&BossPick2Cave), "66E555", wE555 },
+                { 0x66E5B9, 5, reinterpret_cast<void*>(&BossPick0Cave), "66E5B9", wE5B9 },
+                { 0x66E62C, 5, reinterpret_cast<void*>(&BossMoveExecCave), "66E62C", wE62C },
+                { 0x66B565, 5, reinterpret_cast<void*>(&BossMoveGateCave), "66B565", wB565 },
             };
-            for (int i = 0; i < 4; ++i) {
-                const unsigned char* q = reinterpret_cast<const unsigned char*>(r308specs[i].va);
+            for (int i = 0; i < 12; ++i) {
+                const unsigned char* q = reinterpret_cast<const unsigned char*>(r309specs[i].va);
                 bool ok = true;
-                for (int k = 0; k < r308specs[i].len; ++k) if (q[k] != r308specs[i].want[k]) ok = false;
+                for (int k = 0; k < r309specs[i].len; ++k) if (q[k] != r309specs[i].want[k]) ok = false;
                 if (ok) {
-                    Memory::CodeCave(r308specs[i].fn, r308specs[i].va, r308specs[i].len);
-                    wsprintfA(line, "[R308] cave @%s armed first=%02X\r\n",
-                              r308specs[i].name, static_cast<unsigned>(*q));
+                    Memory::CodeCave(r309specs[i].fn, r309specs[i].va, r309specs[i].len);
+                    wsprintfA(line, "[R309] cave @%s armed first=%02X\r\n",
+                              r309specs[i].name, static_cast<unsigned>(*q));
                 } else {
-                    wsprintfA(line, "[R308] cave @%s MISMATCH got=%02X %02X %02X\r\n",
-                              r308specs[i].name, static_cast<unsigned>(q[0]),
+                    wsprintfA(line, "[R309] cave @%s MISMATCH got=%02X %02X %02X\r\n",
+                              r309specs[i].name, static_cast<unsigned>(q[0]),
                               static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
                 }
                 OutputDebugStringA(line);
