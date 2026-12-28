@@ -4465,18 +4465,30 @@ __declspec(naked) static void BossWalkBCCave(void) {
 // R301's read-side bypass to those 4 blocks (8 cmp sites): BOSS sees
 // +0x234/+0x240 as 0 (same policy as R301); non-BOSS replays the exact original
 // cmp and jumps back to the original jne. Nothing in CMob is written.
-static unsigned long g_r311Tick[8] = { 0 };
-static unsigned long g_r311Cnt[8] = { 0 };
+static unsigned long g_r311Tick = 0;
+static unsigned long g_r311Cnt = 0;
 
 static int __cdecl R311Bypass(int id, DWORD mob) {
     if (!g_bossNativeAiUnderControl || !mob) return 0;
     if (!BossCaveIsBoss(mob)) return 0;
+    // R313: log at most one line per 5s across ALL mobs/sites, and only while
+    // the boss actually carries STUN/FREEZE (+0x234/+0x240 non-zero). The old
+    // per-mob/per-site 1s limiter spammed DebugView on maps holding many
+    // boss-flagged actors (鱼王 8510100 summons, Zakum arms).
     const unsigned long now = GetTickCount();
-    if (id >= 0 && id < 8 && now - g_r311Tick[id] >= 1000ul) {
-        g_r311Tick[id] = now;
-        ++g_r311Cnt[id];
-        char line[256];
+    if (now - g_r311Tick >= 5000ul) {
+        g_r311Tick = now;
+        int controlled = 0;
         __try {
+            controlled = ((*reinterpret_cast<const DWORD*>(mob + 0x234) |
+                           *reinterpret_cast<const DWORD*>(mob + 0x240)) != 0) ? 1 : 0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            controlled = 0;
+        }
+        if (controlled) {
+            ++g_r311Cnt;
+            char line[256];
+            __try {
             const DWORD obj = *reinterpret_cast<const DWORD*>(mob + 0x11c);
             const DWORD ai = obj ? (obj - 0xc) : 0u;
             const DWORD s248 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x248) : 0u;
@@ -4486,7 +4498,7 @@ static int __cdecl R311Bypass(int id, DWORD mob) {
             const DWORD s4b4 = ai ? *reinterpret_cast<const DWORD*>(ai + 0x4b4) : 0u;
             wsprintfA(line,
                 "[R311] byp id=%d n=%lu mob=%08X a234=%lu a240=%lu a2b0=%lu ai=%08X s248=%lu s480=%lu s4ac=%lu s4b0=%lu s4b4=%lu\r\n",
-                id, g_r311Cnt[id], mob,
+                id, g_r311Cnt, mob,
                 *reinterpret_cast<const DWORD*>(mob + 0x234),
                 *reinterpret_cast<const DWORD*>(mob + 0x240),
                 *reinterpret_cast<const DWORD*>(mob + 0x2b0),
@@ -4494,6 +4506,7 @@ static int __cdecl R311Bypass(int id, DWORD mob) {
             OutputDebugStringA(line);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             OutputDebugStringA("[R311] probe EXCEPTION\r\n");
+        }
         }
     }
     return 1;
@@ -6500,49 +6513,11 @@ void InstallBossExtraCaves() {
                 }
                 OutputDebugStringA(line);
             }
-            // R309: deep chase-path probes + BOSS-only a250 gate bypass.
-            struct R309Spec {
-                DWORD va; int len; void* fn; const char* name;
-                const unsigned char* want;
-            };
-            static const unsigned char w450[5]  = { 0xE8,0xB6,0x10,0xEA,0xFF };
-            static const unsigned char w569[5]  = { 0xE8,0x73,0xFB,0xFF,0xFF };
-            static const unsigned char wE32D[5] = { 0xE8,0x24,0x69,0x00,0x00 };
-            static const unsigned char wE380[7] = { 0x83,0xB8,0x50,0x02,0x00,0x00,0x00 };
-            static const unsigned char wE38D[6] = { 0x8B,0x35,0x98,0xBF,0xBE,0x00 };
-            static const unsigned char wE3DC[5] = { 0xE8,0x73,0x28,0x00,0x00 };
-            static const unsigned char wE401[5] = { 0xE8,0xC6,0xAA,0x00,0x00 };
-            static const unsigned char wE41C[5] = { 0xE8,0xF6,0xC0,0xFF,0xFF };
-            static const unsigned char wE555[5] = { 0xE8,0xBD,0xBF,0xFF,0xFF };
-            static const unsigned char wE5B9[5] = { 0xE8,0x59,0xBF,0xFF,0xFF };
-            static const unsigned char wE62C[5] = { 0xE8,0x31,0xCF,0xFF,0xFF };
-            static const unsigned char wB565[5] = { 0xE8,0xB8,0x83,0xFF,0xFF };
-            // R312: r311a hung (Application Hang) on 鱼王/雷卡 at the first tick
-            // that reached the chase tree 0x66E38D.. (previously never entered
-            // because focus/a250 blocked it). Every cave installed inside that
-            // tree is diagnostic-only, so R312 removes them and leaves the
-            // whole chase branch byte-for-byte native again. Only the three
-            // pre-chase taps (0x6679DA/0x6679F1/0x667A04) stay.
-            const R309Spec r309specs[3] = {
-                { 0x6679DA, 5, reinterpret_cast<void*>(&BossGate450Cave), "6679DA", w450 },
-                { 0x6679F1, 5, reinterpret_cast<void*>(&BossGate569Cave), "6679F1", w569 },
-                { 0x667A04, 5, reinterpret_cast<void*>(&BossChaseEnterCave), "667A04", wE32D },
-            };
-            for (int i = 0; i < 3; ++i) {
-                const unsigned char* q = reinterpret_cast<const unsigned char*>(r309specs[i].va);
-                bool ok = true;
-                for (int k = 0; k < r309specs[i].len; ++k) if (q[k] != r309specs[i].want[k]) ok = false;
-                if (ok) {
-                    Memory::CodeCave(r309specs[i].fn, r309specs[i].va, r309specs[i].len);
-                    wsprintfA(line, "[R309] cave @%s armed first=%02X\r\n",
-                              r309specs[i].name, static_cast<unsigned>(*q));
-                } else {
-                    wsprintfA(line, "[R309] cave @%s MISMATCH got=%02X %02X %02X\r\n",
-                              r309specs[i].name, static_cast<unsigned>(q[0]),
-                              static_cast<unsigned>(q[1]), static_cast<unsigned>(q[2]));
-                }
-                OutputDebugStringA(line);
-            }
+            // R313: R309 pre-chase diagnostic taps (0x6679DA g450 / 0x6679F1 tpl /
+            // 0x667A04 chase) removed too. Their per-mob 1s limiter spammed
+            // DebugView (~9 lines/s per boss-flagged mob) whenever a map held
+            // several boss-flagged actors (鱼王's 8510100 summons, Zakum arms).
+            // The functional patches (R291/R292/R301/R311) stay untouched.
             // R312: walk-path probes disabled as well (diagnostic-only).
             if (kR312Probes) {
                 struct R310Spec {
